@@ -1,6 +1,7 @@
 from collections import defaultdict, deque
 from threading import Lock
 from time import monotonic
+from secrets import token_urlsafe
 from src.config.env import settings
 from src.repositories.usuarios_repository import buscar_por_email
 from src.utils.security import verificar_senha, criar_token, gerar_hash_senha
@@ -8,7 +9,7 @@ from src.utils.app_error import AppError
 
 _falhas = defaultdict(deque)
 _lock = Lock()
-_hash_ficticio = gerar_hash_senha("senha-ficticia-nao-utilizada-452136")
+_hash_ficticio = gerar_hash_senha(token_urlsafe(48))
 
 
 def autenticar(payload, ip):

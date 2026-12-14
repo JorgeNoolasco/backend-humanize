@@ -25,3 +25,13 @@ def test_me_sem_token():
     response = TestClient(app).get("/api/auth/me")
     assert response.status_code == 401
     assert response.json()["erro"]["codigo"] == "NAO_AUTENTICADO"
+
+
+def test_token_expirado_e_adulterado():
+    import jwt
+    from datetime import datetime, timedelta, timezone
+    from src.config.env import settings
+    client = TestClient(app)
+    token = jwt.encode({"sub":"1", "exp":datetime.now(timezone.utc)-timedelta(seconds=1)}, settings.jwt_secret, algorithm="HS256")
+    assert client.get("/api/auth/me",headers={"Authorization":"Bearer " + token}).status_code == 401
+    assert client.get("/api/auth/me",headers={"Authorization":"Bearer token.invalido.x"}).status_code == 401

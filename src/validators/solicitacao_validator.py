@@ -1,5 +1,5 @@
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 Tipo = Literal["ventilacao_acabamento", "drenagem", "esgoto", "eletrica", "outro"]
 Status = Literal["nova", "em_atendimento", "aguardando_cliente", "concluida", "cancelada"]
@@ -32,8 +32,15 @@ class Relatorio(Entrada):
 class SolicitacaoInput(Entrada):
     nome_cliente: str = Field(min_length=2, max_length=100)
     telefone: str = Field(pattern=r"^[0-9]{10,11}$")
-    aceite_lgpd: Literal[True]
+    aceite_lgpd: StrictBool
     relatorio: Relatorio
+
+    @field_validator("aceite_lgpd")
+    @classmethod
+    def validar_aceite(cls, value):
+        if value is not True:
+            raise ValueError("Aceite obrigatório")
+        return value
 
 
 class SolicitacaoPatch(Entrada):

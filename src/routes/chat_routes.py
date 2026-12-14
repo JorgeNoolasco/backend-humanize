@@ -8,3 +8,7 @@ router = APIRouter()
 
 @router.post("", dependencies=[Depends(limite_chat)])
 def post_mensagem(payload: ChatInput): return conversar(payload)
+
+
+@router.post("/mensagens", dependencies=[Depends(limite_chat)], include_in_schema=False)
+def post_mensagem_legada(payload: ChatInput): return conversar(payload)

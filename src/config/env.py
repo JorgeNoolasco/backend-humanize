@@ -1,4 +1,4 @@
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     ai_max_tokens: int = 1000
     ai_temperature: float = 0.2
     cors_origins: str = "http://localhost:5500"
-    chat_max_mensagens_cliente: int = 8
+    chat_max_mensagens_cliente: int = Field(default=8, ge=1, le=8)
     chat_rate_limit_requests: int = 30
     chat_rate_limit_window_seconds: int = 3600
     login_max_tentativas: int = 5
@@ -39,6 +39,13 @@ class Settings(BaseSettings):
     def validar_banco(cls, value):
         if not value.strip():
             raise ValueError("DATABASE_URL é obrigatória")
+        return value
+
+    @field_validator("jwt_algorithm")
+    @classmethod
+    def validar_algoritmo(cls, value):
+        if value != "HS256":
+            raise ValueError("JWT_ALGORITHM deve ser HS256")
         return value
 
     @property

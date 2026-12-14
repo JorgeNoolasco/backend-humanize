@@ -2,6 +2,11 @@ from psycopg.types.json import Jsonb
 from src.config.db import get_db
 from src.services.whatsapp_service import montar_link
 from src.utils.app_error import AppError
+from datetime import timezone
+
+
+def data_utc(valor):
+    return valor.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def criar(d):
@@ -25,12 +30,16 @@ def listar(status=None, sob_medida=None, tipo=None, limite=50, deslocamento=0):
     if sob_medida is not None: sql += " AND r.sob_medida=%s"; params.append(sob_medida)
     if tipo is not None: sql += " AND s.tipo_solicitacao=%s"; params.append(tipo)
     with get_db() as conn:
-        return conn.execute(sql+" ORDER BY s.criado_em DESC LIMIT %s OFFSET %s",params+[limite,deslocamento]).fetchall()
+        rows = conn.execute(sql+" ORDER BY s.criado_em DESC LIMIT %s OFFSET %s",params+[limite,deslocamento]).fetchall()
+        for row in rows:
+            row["data_criacao"] = data_utc(row["data_criacao"])
+        return rows
 
 
 def _obter(conn, sid):
     s=conn.execute("""SELECT id,nome_cliente,telefone,tipo_solicitacao,status,usuario_responsavel,criado_em AS data_criacao FROM solicitacoes WHERE id=%s""",(sid,)).fetchone()
     if not s: raise AppError("Solicitação não encontrada.",404,"NAO_ENCONTRADO")
+    s["data_criacao"] = data_utc(s["data_criacao"])
     r=conn.execute("""SELECT resumo,necessidade,medidas_informadas,local_instalacao,circulacao,informacoes_pendentes,sob_medida,encaminhar_funcionario FROM relatorios WHERE solicitacao_id=%s""",(sid,)).fetchone()
     produtos=conn.execute("SELECT p.id,p.nome FROM produtos p JOIN solicitacao_produto sp ON sp.produto_id=p.id WHERE sp.solicitacao_id=%s ORDER BY p.id",(sid,)).fetchall()
     r["tipo_solicitacao"]=s["tipo_solicitacao"]

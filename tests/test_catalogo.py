@@ -13,6 +13,8 @@ def test_comparacao_valida_e_invalida(monkeypatch):
     assert client.get("/api/produtos/comparar?ids=1,2").status_code == 200
     assert client.get("/api/produtos/comparar?ids=1,1").status_code == 400
     assert client.get("/api/produtos/comparar?ids=1,2,3").status_code == 400
+    monkeypatch.setattr(catalogo_repository, "buscar_por_ids", lambda ids: [produto(1), produto(2, 2)])
+    assert client.get("/api/produtos/comparar?ids=1,2").status_code == 400
 
 
 def test_imagem_nao_aceita_javascript():

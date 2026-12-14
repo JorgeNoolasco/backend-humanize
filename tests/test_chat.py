@@ -34,3 +34,16 @@ def test_relatorio_filtra_produtos(monkeypatch):
     assert r["relatorio"]["produtos_interesse"] == []
     assert r["relatorio"]["encaminhar_funcionario"] is True
     assert "telefone" in r["mensagem"]
+
+
+def test_timeout_tenta_duas_vezes(monkeypatch):
+    import httpx
+    c = client(monkeypatch, "")
+    tentativas = []
+    def indisponivel(_):
+        tentativas.append(1)
+        raise httpx.TimeoutException("timeout")
+    monkeypatch.setattr(chat_controller, "consultar_ia", indisponivel)
+    r = c.post("/api/chat", json={"historico":[{"remetente":"cliente", "conteudo":"Drenagem"}]})
+    assert r.json()["tipo"] == "encaminhar"
+    assert len(tentativas) == 2
