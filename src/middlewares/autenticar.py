@@ -1,9 +1,12 @@
+# Obtém a identidade do token e consulta o estado atual do usuário no banco.
+
 from fastapi import Header
 from src.utils.security import decodificar_token
 from src.utils.app_error import AppError
 from src.repositories.usuarios_repository import buscar_por_id
 
 
+# Aceita ausência de token, mas valida o Bearer informado e consulta o usuário ativo no banco.
 def usuario_atual_opcional(authorization: str | None = Header(default=None)):
     if not authorization:
         return None
@@ -19,6 +22,7 @@ def usuario_atual_opcional(authorization: str | None = Header(default=None)):
     return usuario
 
 
+# Exige uma identidade válida quando a rota não permite acesso anônimo.
 def usuario_atual(authorization: str | None = Header(default=None)):
     usuario = usuario_atual_opcional(authorization)
     if not usuario:

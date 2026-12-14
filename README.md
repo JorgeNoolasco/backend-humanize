@@ -36,8 +36,8 @@ As branches abaixo apontam para marcos existentes do histórico, em ordem de dep
 | `feature/chat-compatibility` | Adaptador stateless para o contrato v0.1 |
 | `feature/testing` | Testes de concorrência e guardas |
 | `feature/security` | Regras adicionais para arquivos sensíveis locais |
-| `docs/commented-baseline` | Comentários da implementação inicial preservados no histórico |
 | `docs/documentation` | Documentação integrada e orientações de execução |
+| `docs/annotated-backend` | Comentários da implementação atual e documentação das estruturas SQL |
 
 O histórico anterior foi mantido como estava, inclusive mensagens já existentes em português. Commits posteriores seguem Conventional Commits em inglês.
 

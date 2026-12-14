@@ -4,7 +4,7 @@ Execução em Windows, Python 3.13.14, PostgreSQL 17 em instância isolada, com 
 
 ```text
 python -m pytest -q --cov=src --cov-report=term
-32 passed, 1 warning in 9.66s
+32 passed, 1 warning in 10.79s
 TOTAL 1077 statements, 93 missed, 91% coverage
 ```
 

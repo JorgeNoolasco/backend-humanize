@@ -13,6 +13,7 @@ _lock = Lock()
 _hash_ficticio = gerar_hash_senha(token_urlsafe(48))
 
 
+# Verifica limite de tentativas, senha e situação do usuário antes de emitir JWT.
 def autenticar(payload, ip):
     email = str(payload.email).lower()
     chave = (ip, email)

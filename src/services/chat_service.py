@@ -8,6 +8,7 @@ logger = logging.getLogger(__name__)
 CANARIO = prompt_service.CANARIO
 FALLBACK = 'Não consegui concluir a triagem agora. Deixe seu contato para um atendente continuar.'
 
+# Prepara contexto, consulta a IA com nova tentativa e retorna resposta ou encaminhamento.
 def turno(contexto, restantes):
     mensagens = contexto['mensagens']
     # Evita encaminhar ao provedor contatos em padrões reconhecíveis; não é anonimização perfeita.

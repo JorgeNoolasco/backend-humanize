@@ -4,6 +4,7 @@ from src.config.env import settings
 from src.repositories.sessoes_repository import limpar
 
 
+# Abre o pool, executa a limpeza e fecha as conexões.
 def main():
     pool.open()
     try:

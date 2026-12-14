@@ -1,8 +1,11 @@
+# Cria manualmente um administrador, sem senha padrão no repositório.
+
 import getpass
 from src.config.db import get_db, pool
 from psycopg.errors import UniqueViolation
 from src.utils.security import gerar_hash_senha
 
+# Lê os dados localmente, valida a senha, grava seu hash e fecha o pool em qualquer resultado.
 def main():
     nome = input("Nome do administrador: ").strip()
     email = input("E-mail do administrador: ").strip().lower()

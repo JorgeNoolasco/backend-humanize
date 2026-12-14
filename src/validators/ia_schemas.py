@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 Finalidade = Literal['ventilacao_acabamento', 'drenagem', 'esgoto', 'eletrica', 'outro']
 
 
+# Limita os tipos e tamanhos dos dados extraídos pela IA.
 class DadosIA(BaseModel):
     model_config = ConfigDict(extra='ignore')
     finalidade: Finalidade | None = None
@@ -17,6 +18,7 @@ class DadosIA(BaseModel):
     sob_medida: bool | None = None
 
 
+# Valida o texto, os dados extraídos e os indicadores de encerramento.
 class RespostaIA(BaseModel):
     model_config = ConfigDict(extra='ignore')
     mensagem: str = Field(min_length=1, max_length=1000)

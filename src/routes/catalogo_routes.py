@@ -1,3 +1,5 @@
+# Expõe as consultas públicas do catálogo e a comparação de produtos.
+
 from fastapi import APIRouter, Depends
 from src.controllers import catalogo_controller as repo
 from src.utils.app_error import AppError
@@ -6,22 +8,27 @@ from src.middlewares.autenticar import usuario_atual_opcional
 router = APIRouter()
 
 
+# Remove o campo interno ativo da representação detalhada de um produto.
 def detalhe(produto):
     return {k: v for k, v in produto.items() if k != "ativo"}
 
 
+# Retira descrição completa e características para formar a listagem compacta.
 def resumo(produto):
     return {k: v for k, v in detalhe(produto).items() if k not in ("descricao", "caracteristicas")}
 
 
+# Retorna as aplicações disponíveis no catálogo.
 @router.get("/aplicacoes")
 def get_aplicacoes(): return repo.listar_aplicacoes()
 
 
+# Retorna as categorias ativas do catálogo.
 @router.get("/categorias")
 def get_categorias(): return repo.listar_categorias()
 
 
+# Lista produtos com filtros e permite incluir inativos somente ao administrador.
 @router.get("/produtos")
 def get_produtos(aplicacao: str | None = None, categoria: int | None = None, busca: str | None = None,
                  incluir_inativos: bool = False, usuario=Depends(usuario_atual_opcional)):
@@ -30,6 +37,7 @@ def get_produtos(aplicacao: str | None = None, categoria: int | None = None, bus
     return [resumo(p) for p in repo.listar_produtos(categoria, aplicacao, busca, incluir_inativos)]
 
 
+# Exige dois ou três IDs distintos, existentes, ativos e da mesma categoria.
 @router.get("/produtos/comparar")
 def get_comparar(ids: str):
     try:
@@ -45,6 +53,7 @@ def get_comparar(ids: str):
     return [detalhe(por_id[i]) for i in ids_list]
 
 
+# Busca o detalhe; um administrador autenticado também pode visualizar inativos.
 @router.get("/produtos/{produto_id}")
 def get_produto(produto_id: int, usuario=Depends(usuario_atual_opcional)):
     admin = bool(usuario and usuario["perfil"] == "admin")

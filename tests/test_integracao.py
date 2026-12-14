@@ -1,3 +1,5 @@
+# Exercita os fluxos HTTP com PostgreSQL isolado e provedor de IA simulado.
+
 from fastapi.testclient import TestClient
 from src.app import app
 from src.services import ia_service
@@ -5,6 +7,7 @@ from src.middlewares.limite_chat import _historico
 from src.utils.security import gerar_hash_senha
 
 
+# Exercita catálogo, IA simulada, criação, login, detalhe e atualização no banco isolado.
 def test_fluxo_com_banco(banco_teste, monkeypatch):
     with banco_teste.connection() as conn:
         conn.execute("INSERT INTO usuarios(nome,email,senha_hash,perfil) VALUES(%s,%s,%s,'admin')", ("Admin Demo", "admin@example.com", gerar_hash_senha("senha-ficticia-123")))
@@ -29,6 +32,7 @@ def test_fluxo_com_banco(banco_teste, monkeypatch):
     assert patch.status_code == 200 and patch.json()["status"] == "em_atendimento"
 
 
+# Exercita busca literal, comparação, desativação e perda imediata de acesso.
 def test_catalogo_autorizacao_e_busca(banco_teste):
     with banco_teste.connection() as conn:
         conn.execute("INSERT INTO usuarios(nome,email,senha_hash,perfil) VALUES(%s,%s,%s,'admin')", ("Admin Demo", "admin2@example.com", gerar_hash_senha("senha-ficticia-123")))
@@ -49,11 +53,13 @@ def test_catalogo_autorizacao_e_busca(banco_teste):
     assert c.get("/api/auth/me",headers=headers).status_code == 401
 
 
+# Exercita manutenção do produto e bloqueio de alteração por outro funcionário.
 def test_crud_produto_e_responsavel(banco_teste):
     with banco_teste.connection() as conn:
         for email, perfil in [("admin3@example.com","admin"),("f1@example.com","funcionario"),("f2@example.com","funcionario")]:
             conn.execute("INSERT INTO usuarios(nome,email,senha_hash,perfil) VALUES(%s,%s,%s,%s)", ("Usuário Demo", email, gerar_hash_senha("senha-ficticia-123"), perfil))
     c = TestClient(app)
+    # Autentica um usuário fictício e prepara o cabeçalho Bearer para o teste.
     def headers(email):
         r = c.post("/api/auth/login", json={"email":email,"senha":"senha-ficticia-123"})
         return {"Authorization":"Bearer " + r.json()["access_token"]}

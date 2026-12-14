@@ -4,6 +4,7 @@ from src.config.env import settings
 from src.repositories import catalogo_repository as repo
 
 
+# Seleciona produtos ativos por finalidade e termos, limitando o conteúdo enviado à IA.
 def buscar_relevantes(texto, finalidade, limite=None):
     limite = limite or settings.ai_catalogo_max_produtos
     produtos = repo.listar_produtos(aplicacao=finalidade if finalidade and finalidade != 'outro' else None)

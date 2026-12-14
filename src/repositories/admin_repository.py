@@ -1,3 +1,5 @@
+# Executa no PostgreSQL as operações administrativas de catálogo e usuários.
+
 from psycopg.types.json import Jsonb
 from psycopg.errors import UniqueViolation, ForeignKeyViolation
 from src.config.db import get_db
@@ -5,6 +7,7 @@ from src.utils.security import gerar_hash_senha
 from src.utils.app_error import AppError
 
 
+# Insere ou atualiza o produto e substitui seus vínculos com aplicações na mesma transação.
 def salvar_produto(d, pid=None):
     try:
         with get_db() as conn:
@@ -27,10 +30,13 @@ def salvar_produto(d, pid=None):
         raise AppError("Categoria ou aplicação inválida.",400,"VALIDACAO")
 
 
+# Chama a rotina comum de gravação sem identificador para inserir um produto.
 def criar_produto(d): return salvar_produto(d)
+# Chama a rotina comum de gravação com o identificador do produto existente.
 def editar_produto(pid,d): return salvar_produto(d,pid)
 
 
+# Altera a visibilidade do produto sem excluir seu registro.
 def status_produto(pid, ativo):
     with get_db() as conn:
         row=conn.execute("UPDATE produtos SET ativo=%s,atualizado_em=NOW() WHERE id=%s RETURNING id",(ativo,pid)).fetchone()
@@ -38,6 +44,7 @@ def status_produto(pid, ativo):
         conn.commit()
 
 
+# Insere ou atualiza uma categoria e converte conflitos de nome em erro de validação.
 def criar_categoria(d, cid=None):
     try:
         with get_db() as conn:
@@ -52,6 +59,7 @@ def criar_categoria(d, cid=None):
         raise AppError("Categoria já cadastrada.",400,"VALIDACAO")
 
 
+# Armazena o usuário com senha em hash e trata conflito de e-mail.
 def criar_usuario(d):
     try:
         with get_db() as conn:
@@ -62,11 +70,13 @@ def criar_usuario(d):
         raise AppError("E-mail já cadastrado.",400,"VALIDACAO")
 
 
+# Lista dados de usuários sem o hash de senha.
 def listar_usuarios():
     with get_db() as conn:
         return conn.execute("SELECT id,nome,email,perfil,ativo,criado_em FROM usuarios ORDER BY nome,id").fetchall()
 
 
+# Altera a atividade com proteção do próprio usuário e do último administrador.
 def atualizar_usuario(usuario_id, ativo, usuario):
     if usuario_id == usuario['id'] and not ativo:
         raise AppError('Não é possível desativar a própria conta.', 400, 'VALIDACAO')

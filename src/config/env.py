@@ -1,7 +1,10 @@
+# Carrega e valida as variáveis de configuração antes de iniciar a aplicação.
+
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+# Declara os valores lidos do ambiente e do arquivo .env, junto aos padrões permitidos.
 class Settings(BaseSettings):
     app_env: str = "development"
     debug: bool = False
@@ -39,6 +42,7 @@ class Settings(BaseSettings):
     enable_docs: bool = True
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    # Recusa segredos curtos e alguns exemplos de valor sabidamente inadequado.
     @field_validator("jwt_secret")
     @classmethod
     def validar_segredo(cls, value):
@@ -46,6 +50,7 @@ class Settings(BaseSettings):
             raise ValueError("JWT_SECRET deve ser um segredo não padronizado com pelo menos 32 caracteres")
         return value
 
+    # Exige uma URL de banco preenchida, sem tentar abrir a conexão aqui.
     @field_validator("database_url")
     @classmethod
     def validar_banco(cls, value):
@@ -53,6 +58,7 @@ class Settings(BaseSettings):
             raise ValueError("DATABASE_URL é obrigatória")
         return value
 
+    # Restringe a assinatura e a verificação dos JWTs ao algoritmo HS256.
     @field_validator("jwt_algorithm")
     @classmethod
     def validar_algoritmo(cls, value):
@@ -60,6 +66,7 @@ class Settings(BaseSettings):
             raise ValueError("JWT_ALGORITHM deve ser HS256")
         return value
 
+    # Converte a lista separada por vírgulas e rejeita curinga com credenciais.
     @property
     def origens_cors(self):
         origins = [x.strip() for x in self.cors_origins.split(",") if x.strip()]

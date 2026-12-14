@@ -7,6 +7,7 @@ PROMESSAS = re.compile(r'r\s*\$|\breais\b|\b(?:entrega|entregaremos|ficará pron
 NUMEROS = re.compile(r'(?<![\w\d])(\d+(?:[.,]\d+)?)\s*(mm|cm|m)?\b', re.I)
 
 
+# Extrai números das mensagens do cliente e converte unidades para centímetros.
 def medidas_mencionadas(mensagens):
     valores = set()
     for item in mensagens:
@@ -18,6 +19,7 @@ def medidas_mencionadas(mensagens):
     return valores
 
 
+# Descarta saídas inseguras, filtra produtos e confere medidas antes de atualizar o rascunho.
 def validar_e_fundir(resposta, contexto, produtos, canario):
     dados = RespostaIA.model_validate(resposta)
     saida = dados.model_dump()
@@ -49,6 +51,7 @@ def validar_e_fundir(resposta, contexto, produtos, canario):
     return saida
 
 
+# Monta o relatório a partir do contexto e indica informações ainda pendentes.
 def montar_relatorio(contexto):
     from src.repositories.solicitacoes_repository import ROTULOS
     dados = contexto.get('dados') or {}

@@ -1,3 +1,5 @@
+# Monta a aplicação FastAPI, configura proteção HTTP e administra o ciclo de vida do banco.
+
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,10 +14,13 @@ import logging
 logging.getLogger('uvicorn.access').disabled = True
 
 
+# Middleware ASGI que limita os bytes recebidos antes de entregar o corpo à aplicação.
 class LimiteCorpo:
+    # Guarda a próxima aplicação da cadeia e o tamanho máximo permitido.
     def __init__(self, app, limite=65536):
         self.app, self.limite = app, limite
 
+    # Lê os blocos HTTP, rejeita corpos grandes e devolve os blocos ao próximo componente.
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
@@ -31,6 +36,7 @@ class LimiteCorpo:
             partes.append(mensagem)
             if not mensagem.get("more_body", False):
                 break
+        # Reproduz os blocos já lidos para que a rota consiga consumir o mesmo corpo.
         async def replay():
             if partes:
                 return partes.pop(0)
@@ -38,6 +44,7 @@ class LimiteCorpo:
         await self.app(scope, replay, send)
 
 
+# Abre o pool na inicialização do servidor e o fecha durante o encerramento.
 @asynccontextmanager
 async def lifespan(app):
     pool.open()
@@ -58,6 +65,7 @@ app.include_router(api_router, prefix="/api")
 registrar_erros(app)
 
 
+# Acrescenta cabeçalhos de segurança e impede cache nas áreas com dados sensíveis.
 @app.middleware("http")
 async def headers_seguranca(request, call_next):
     response = await call_next(request)
@@ -68,6 +76,7 @@ async def headers_seguranca(request, call_next):
     return response
 
 
+# Indica que o processo HTTP responde; esta verificação não consulta o banco.
 @app.get("/health")
 def health():
     return {"status": "ok"}

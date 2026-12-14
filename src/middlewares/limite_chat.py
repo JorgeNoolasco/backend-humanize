@@ -1,3 +1,5 @@
+# Aplica limites simples por IP em memória ao chat e às solicitações.
+
 from collections import defaultdict, deque
 from time import time
 from fastapi import Request
@@ -12,14 +14,17 @@ import hmac
 _historico = defaultdict(deque)
 _lock = Lock()
 
+# Aplica ao chat a quantidade e a janela configuradas no ambiente.
 def limite_chat(request: Request):
     _limitar(request, "chat", settings.chat_rate_limit_requests, settings.chat_rate_limit_window_seconds)
 
 
+# Aplica um limite separado de dez solicitações por IP a cada hora.
 def limitar_solicitacao(request: Request):
     _limitar(request, "solicitacao", settings.solicitacoes_por_ip_hora, 3600)
 
 
+# Remove registros fora da janela e rejeita novos pedidos quando o limite é atingido.
 def _limitar(request, escopo, limite, janela):
     ip = request.client.host if request.client else "desconhecido"
     ip_hash = hmac.new(settings.jwt_secret.encode(), ip.encode(), hashlib.sha256).hexdigest()

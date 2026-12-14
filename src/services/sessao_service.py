@@ -13,19 +13,23 @@ from src.utils.app_error import AppError
 ATIVOS = ('iniciada', 'em_triagem', 'aguardando_dados')
 
 
+# Calcula um HMAC do IP para evitar armazená-lo diretamente na sessão.
 def hash_ip(ip):
     # HMAC impede correlacionar diretamente o IP a partir de um hash sem chave.
     return hmac.new(settings.jwt_secret.encode(), ip.encode(), hashlib.sha256).hexdigest()
 
 
+# Calcula o hash usado para conferir o token sem armazená-lo em texto puro.
 def hash_token(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+# Converte uma data para o formato ISO UTC terminado em Z.
 def iso(data):
     return data.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z')
 
 
+# Aplica limites por IP, cria token e registra a sessão com prazo limitado.
 def criar(ip):
     ip_hash = hash_ip(ip)
     token = secrets.token_urlsafe(32)
@@ -47,6 +51,7 @@ def criar(ip):
             'mensagens_restantes': settings.chat_max_mensagens_cliente, 'expira_em': iso(sessao['expira_em'])}
 
 
+# Autentica o token, confere expiração e bloqueia a linha da sessão.
 @contextmanager
 def sessao_bloqueada(identificador, token):
     """Autentica e bloqueia uma linha; erros de credencial têm a mesma resposta."""
@@ -69,6 +74,7 @@ def sessao_bloqueada(identificador, token):
         yield conn, sessao
 
 
+# Retorna estado e dados coletados, sem revelar o histórico.
 def status(identificador, token):
     with sessao_bloqueada(identificador, token) as (conn, sessao):
         estado = sessao['estado']
@@ -81,6 +87,7 @@ def status(identificador, token):
                 'informacoes_coletadas': dados}
 
 
+# Reserva uma vaga, executa o turno e grava o contexto sob bloqueio.
 def enviar_mensagem(identificador, token, conteudo):
     from src.services.chat_service import turno
     with sessao_bloqueada(identificador, token) as (conn, sessao):
@@ -106,6 +113,7 @@ def enviar_mensagem(identificador, token, conteudo):
                 'mensagens_restantes': restantes, 'expira_em': iso(atualizada['expira_em'])}
 
 
+# Descarta o contexto ou cria solicitação e relatório em uma transação.
 def finalizar(identificador, token, dados):
     from src.services.relatorio_service import montar_relatorio
     from src.repositories.solicitacoes_repository import criar_na_conexao

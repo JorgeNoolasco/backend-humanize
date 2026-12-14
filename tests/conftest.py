@@ -1,3 +1,5 @@
+# Prepara configurações fictícias e um banco isolado para os testes de integração.
+
 import os
 from urllib.parse import urlparse, unquote
 import pytest
@@ -8,6 +10,7 @@ os.environ.setdefault("JWT_SECRET", "teste-local-segredo-longo-sem-valor-real-12
 os.environ["DEBUG"] = "false"
 
 
+# Confere duas vezes o nome do banco, recria os dados de teste e troca o pool durante cada caso.
 @pytest.fixture
 def banco_teste(monkeypatch):
     from dotenv import dotenv_values

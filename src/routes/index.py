@@ -1,3 +1,5 @@
+# Agrupa os roteadores no prefixo /api e registra os caminhos alternativos.
+
 from fastapi import APIRouter
 from src.routes.catalogo_routes import router as catalogo
 from src.routes.chat_routes import router as chat

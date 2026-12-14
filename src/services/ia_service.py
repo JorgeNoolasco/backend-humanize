@@ -1,9 +1,12 @@
+# Envia a conversa preparada ao provedor compatível com Chat Completions.
+
 import httpx
 from threading import BoundedSemaphore
 from src.config.env import settings
 
 _limite = BoundedSemaphore(settings.ai_max_concorrentes)
 
+# Envia a requisição HTTP com a chave no cabeçalho e extrai o conteúdo da primeira resposta.
 def consultar_ia(mensagens):
     if not all((settings.ai_api_key, settings.ai_api_url, settings.ai_model)):
         raise ValueError("Provedor de IA não configurado")

@@ -5,22 +5,27 @@ from src.utils.app_error import AppError
 from src.services import sessao_service
 
 
+# Solicita a abertura de uma sessão para o IP informado.
 def criar_sessao(ip):
     return sessao_service.criar(ip)
 
 
+# Consulta o estado da sessão autenticada pelo token.
 def status_sessao(identificador, token):
     return sessao_service.status(identificador, token)
 
 
+# Encaminha o conteúdo para processamento de um turno.
 def mensagem_sessao(identificador, token, conteudo):
     return sessao_service.enviar_mensagem(identificador, token, conteudo)
 
 
+# Encaminha a finalização ou o descarte da sessão.
 def finalizar_sessao(identificador, token, dados):
     return sessao_service.finalizar(identificador, token, dados)
 
 
+# Adapta o contrato stateless v0.1 ao motor de chat compartilhado.
 def conversar(payload):
     historico = payload.historico
     n = sum(item.remetente == 'cliente' for item in historico)

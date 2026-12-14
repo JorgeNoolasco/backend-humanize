@@ -1,3 +1,5 @@
+# Ponto de entrada alternativo para iniciar o Uvicorn com as opções de ambiente.
+
 import uvicorn
 from src.config.env import settings
 

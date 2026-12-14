@@ -1,3 +1,5 @@
+# Exercita sessões, guardas, concorrência e fluxo integrado.
+
 from fastapi.testclient import TestClient
 from src.app import app
 from psycopg.types.json import Jsonb
@@ -14,6 +16,7 @@ def abrir(client):
     return r.json()
 
 
+# Verifica: token hash e acesso.
 def test_token_hash_e_acesso(banco_teste):
     client = TestClient(app)
     sessao = abrir(client)
@@ -29,6 +32,7 @@ def test_token_hash_e_acesso(banco_teste):
     assert ruim.status_code == ausente.status_code == 404 and ruim.json() == ausente.json()
 
 
+# Verifica: expiracao apaga contexto.
 def test_expiracao_apaga_contexto(banco_teste):
     client = TestClient(app)
     sessao = abrir(client)
@@ -58,6 +62,7 @@ def provedor(monkeypatch):
     return chamadas
 
 
+# Verifica: turnos contexto e guardas.
 def test_turnos_contexto_e_guardas(banco_teste, monkeypatch):
     chamadas = provedor(monkeypatch)
     c = TestClient(app)
@@ -75,6 +80,7 @@ def test_turnos_contexto_e_guardas(banco_teste, monkeypatch):
     assert 'A largura é 40 cm' not in chamadas[-1]['messages'][0]['content']
 
 
+# Verifica: limite concorrente.
 def test_limite_concorrente(banco_teste, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     provedor(monkeypatch)
@@ -90,6 +96,7 @@ def test_limite_concorrente(banco_teste, monkeypatch):
     assert resultados == [200,429]
 
 
+# Verifica: finalizar com falha ia e descartar.
 def test_finalizar_com_falha_ia_e_descartar(banco_teste, monkeypatch):
     from src.utils.security import gerar_hash_senha
     monkeypatch.setattr(settings, 'ai_api_key', '')
@@ -121,6 +128,7 @@ def test_finalizar_com_falha_ia_e_descartar(banco_teste, monkeypatch):
         assert conn.execute('SELECT count(*) AS n FROM solicitacoes').fetchone()['n'] == 1
 
 
+# Verifica: resposta insegura vai para atendente.
 @pytest.mark.parametrize('resposta', [
     '{"mensagem":"Custa R$ 10"}',
     '{"mensagem":"A entrega em 3 dias está garantida"}',
@@ -139,6 +147,7 @@ def test_resposta_insegura_vai_para_atendente(banco_teste, monkeypatch, resposta
     assert r.json()['origem'] == 'sistema' and len(chamadas) == 2
 
 
+# Verifica: canario e injecao.
 def test_canario_e_injecao(banco_teste, monkeypatch):
     from src.services.chat_service import CANARIO
     chamadas = []
@@ -155,6 +164,7 @@ def test_canario_e_injecao(banco_teste, monkeypatch):
     assert texto not in chamadas[0][0]['content']
 
 
+# Verifica: contato reconhecido nao vai ao provedor.
 def test_contato_reconhecido_nao_vai_ao_provedor(banco_teste, monkeypatch):
     chamadas = []
     monkeypatch.setattr(ia_service, 'consultar_ia', lambda payload: chamadas.append(payload))
@@ -164,6 +174,7 @@ def test_contato_reconhecido_nao_vai_ao_provedor(banco_teste, monkeypatch):
     assert r.json()['origem'] == 'sistema' and chamadas == []
 
 
+# Verifica: limite sessoes ativas.
 def test_limite_sessoes_ativas(banco_teste, monkeypatch):
     monkeypatch.setattr(settings, 'chat_sessoes_ativas_por_ip', 1)
     c = TestClient(app)
@@ -171,6 +182,7 @@ def test_limite_sessoes_ativas(banco_teste, monkeypatch):
     assert c.post('/api/chat/sessoes').status_code == 429
 
 
+# Verifica: oito mensagens limpeza e estado terminal.
 def test_oito_mensagens_limpeza_e_estado_terminal(banco_teste, monkeypatch):
     from src.repositories.sessoes_repository import limpar
     provedor(monkeypatch)
@@ -191,6 +203,7 @@ def test_oito_mensagens_limpeza_e_estado_terminal(banco_teste, monkeypatch):
         assert conn.execute('SELECT count(*) AS n FROM chat_sessoes WHERE id=%s',(s['sessao_id'],)).fetchone()['n'] == 0
 
 
+# Verifica: fluxo v2 completo.
 def test_fluxo_v2_completo(banco_teste, monkeypatch):
     from src.utils.security import gerar_hash_senha
     chamadas = provedor(monkeypatch)

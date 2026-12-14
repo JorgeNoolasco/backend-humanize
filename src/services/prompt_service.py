@@ -8,6 +8,7 @@ OBJETIVOS_POR_TIPO = {tipo: 'finalidade, medidas aproximadas, local, circulaçã
                        for tipo in ('ventilacao_acabamento', 'drenagem', 'esgoto', 'eletrica', 'outro')}
 
 
+# Constrói instruções fixas, catálogo reduzido e histórico para a chamada ao provedor.
 def montar_prompt(mensagens, catalogo, restantes):
     regras = ('Você atende em português brasileiro e faz somente triagem comercial. '
         'Faça uma pergunta por vez e responda em texto puro. Não invente preços, prazos, medidas ou especificações; '

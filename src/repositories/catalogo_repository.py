@@ -1,19 +1,25 @@
+# Consulta produtos, categorias e aplicações para exibição no catálogo.
+
 from src.config.db import get_db
 
 
+# Executa uma consulta parametrizada e devolve as linhas como dicionários.
 def _buscar(sql, params=()):
     with get_db() as conn:
         return conn.execute(sql, params).fetchall()
 
 
+# Lista apenas aplicações ativas, ordenadas pelo nome.
 def listar_aplicacoes():
     return _buscar("SELECT id,nome,slug FROM aplicacoes WHERE ativo ORDER BY nome")
 
 
+# Lista apenas categorias ativas, ordenadas pelo nome.
 def listar_categorias():
     return _buscar("SELECT id,nome,descricao FROM categorias WHERE ativo ORDER BY nome")
 
 
+# Monta filtros parametrizados, agrega aplicações e deriva uma descrição curta.
 def listar_produtos(categoria=None, aplicacao=None, busca=None, incluir_inativos=False):
     sql = """SELECT p.id,p.nome,p.descricao,p.medidas,p.imagem,p.caracteristicas,p.ativo,
       json_build_object('id',c.id,'nome',c.nome) AS categoria,
@@ -40,9 +46,11 @@ def listar_produtos(categoria=None, aplicacao=None, busca=None, incluir_inativos
     return rows
 
 
+# Filtra os produtos ativos pelos IDs pedidos para comparação.
 def buscar_por_ids(ids):
     return [p for p in listar_produtos() if p["id"] in ids]
 
 
+# Fornece ao serviço de prompt os produtos ativos disponíveis.
 def resumo_catalogo():
     return listar_produtos()

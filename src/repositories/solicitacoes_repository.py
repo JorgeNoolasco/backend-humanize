@@ -1,3 +1,5 @@
+# Persiste solicitações, relatórios e vínculos de produtos e consulta o atendimento.
+
 from psycopg.types.json import Jsonb
 from src.config.db import get_db
 from src.services.whatsapp_service import montar_link
@@ -5,6 +7,7 @@ from src.utils.app_error import AppError
 from datetime import timezone
 
 
+# Converte a data para UTC e usa o sufixo Z na representação ISO 8601.
 def data_utc(valor):
     return valor.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -13,6 +16,7 @@ ROTULOS = {'ventilacao_acabamento':'Ventilação e acabamento', 'drenagem':'Dren
            'esgoto':'Esgoto', 'eletrica':'Instalações elétricas', 'outro':'Outro'}
 
 
+# Converte a entrada v0.1 ou v0.2 para a representação persistida.
 def normalizar_relatorio(r):
     """Adapta o corpo público v0.1 ou v0.2 sem confiar em campos adicionais."""
     if 'tipo_solicitacao' in r:
@@ -27,6 +31,7 @@ def normalizar_relatorio(r):
     return tipo, r
 
 
+# Grava solicitação, relatório e vínculos na transação recebida.
 def criar_na_conexao(conn, d, tipo=None):
     r = d["relatorio"]
     inferido, r = normalizar_relatorio(r)
@@ -40,6 +45,7 @@ def criar_na_conexao(conn, d, tipo=None):
     return {**row,"mensagem":"Solicitação enviada! Em breve entraremos em contato pelo WhatsApp."}
 
 
+# Grava solicitação, relatório e vínculos de produtos em uma transação.
 def criar(d):
     with get_db() as conn:
         resultado = criar_na_conexao(conn, d)
@@ -47,6 +53,7 @@ def criar(d):
         return resultado
 
 
+# Consulta os pedidos por filtros opcionais sem incluir telefone na listagem.
 def listar(status=None, sob_medida=None, tipo=None, limite=50, deslocamento=0):
     sql = """SELECT s.id,s.nome_cliente,s.tipo_solicitacao,r.resumo,r.sob_medida,s.status,s.usuario_responsavel,s.criado_em AS data_criacao
       FROM solicitacoes s JOIN relatorios r ON r.solicitacao_id=s.id WHERE TRUE"""
@@ -61,6 +68,7 @@ def listar(status=None, sob_medida=None, tipo=None, limite=50, deslocamento=0):
         return rows
 
 
+# Monta o detalhe com relatório, produtos vinculados e link de WhatsApp.
 def _obter(conn, sid):
     s=conn.execute("""SELECT id,nome_cliente,telefone,tipo_solicitacao,status,usuario_responsavel,criado_em AS data_criacao FROM solicitacoes WHERE id=%s""",(sid,)).fetchone()
     if not s: raise AppError("Solicitação não encontrada.",404,"NAO_ENCONTRADO")
@@ -74,10 +82,12 @@ def _obter(conn, sid):
     return s
 
 
+# Abre uma conexão e devolve o detalhe completo da solicitação.
 def obter(sid):
     with get_db() as conn: return _obter(conn,sid)
 
 
+# Bloqueia a linha, verifica o responsável e atualiza status e/ou sob medida.
 def atualizar(sid, d, usuario):
     with get_db() as conn:
         atual=conn.execute("SELECT usuario_responsavel FROM solicitacoes WHERE id=%s FOR UPDATE",(sid,)).fetchone()
