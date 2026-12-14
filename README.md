@@ -2,6 +2,45 @@
 
 API FastAPI/PostgreSQL para catálogo, triagem por IA, solicitação e atendimento humano. O seed contém somente produtos `[DEMO]`; não representa o catálogo da empresa. A conversa fica em uma sessão temporária e é apagada ao finalizar, descartar ou expirar.
 
+O objetivo é organizar a necessidade relatada pelo cliente e entregá-la a um atendente humano para continuidade pelo WhatsApp. A IA não substitui uma avaliação técnica nem realiza orçamento. A stack principal usa Python 3.11+, FastAPI, Pydantic v2, PostgreSQL com Psycopg 3, HTTPX, PyJWT, Argon2 e Pytest.
+
+## Arquitetura e diretórios
+
+O front-end consome o FastAPI; os controladores chamam serviços Python, que consultam repositórios PostgreSQL e, no chat, um provedor de IA configurável. Os relatórios e solicitações são disponibilizados ao painel do atendente.
+
+| Diretório | Responsabilidade |
+|---|---|
+| `src/config` | Configuração e pool de conexões |
+| `src/routes`, `src/controllers` | Rotas HTTP e entrada dos fluxos |
+| `src/services` | Triagem, regras de sessão, IA, segurança e atendimento |
+| `src/repositories` | Consultas e transações PostgreSQL |
+| `src/validators`, `src/middlewares`, `src/utils` | Validação, autenticação, limites e utilitários |
+| `database` | Esquema, seed de demonstração e migration de desenvolvimento |
+| `scripts` | Administração e limpeza de sessões |
+| `tests`, `docs` | Testes automatizados e documentação técnica |
+
+## Organização das branches
+
+As branches abaixo apontam para marcos existentes do histórico, em ordem de dependência. Cada marco inclui os commits anteriores; não representa uma funcionalidade isolada pronta para implantação. A branch `main` deve conter a versão integrada após a revisão. As branches históricas não são recomendações de segurança nem de implantação.
+
+| Branch | Marco do desenvolvimento |
+|---|---|
+| `feature/foundation` | Configuração, banco e infraestrutura inicial |
+| `feature/catalog` | Catálogo, filtros e administração de produtos |
+| `feature/authentication` | Login, sessão JWT e permissões |
+| `feature/requests` | Solicitações, relatórios e link WhatsApp |
+| `feature/chat-v1` | Triagem inicial e compatibilidade do chat |
+| `feature/chat-sessions` | Sessões temporárias e token de acesso |
+| `feature/conversational-chat` | Motor de turnos e guardas da IA |
+| `feature/chat-finalization` | Relatório v2 e finalização transacional |
+| `feature/chat-compatibility` | Adaptador stateless para o contrato v0.1 |
+| `feature/testing` | Testes de concorrência e guardas |
+| `feature/security` | Regras adicionais para arquivos sensíveis locais |
+| `docs/commented-baseline` | Comentários da implementação inicial preservados no histórico |
+| `docs/documentation` | Documentação integrada e orientações de execução |
+
+O histórico anterior foi mantido como estava, inclusive mensagens já existentes em português. Commits posteriores seguem Conventional Commits em inglês.
+
 **Antes de usar dados reais:** o filtro de contato no texto livre é parcial. Não há garantia de que todo nome, telefone ou outro dado pessoal seja detectado antes do envio ao provedor. As guardas e o prompt também não garantem ausência de alucinações ou prompt injection. Consulte [segurança](docs/SEGURANCA.md).
 
 ## Instalação no Windows / PowerShell
