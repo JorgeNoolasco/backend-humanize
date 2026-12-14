@@ -2,6 +2,8 @@
 
 Prefixo `/api`; JSON UTF-8. Os códigos de erro usam `{ "erro": { "codigo": "...", "mensagem": "..." } }`. `ESTADO_INVALIDO` usa HTTP 409 e `SESSAO_EXPIRADA` usa HTTP 410. Para ID ou token incorreto, a sessão retorna 404 sem diferenciar o motivo.
 
+O chat encaminha ao atendimento humano sem chamar IA externa. A finalidade pode ser estimada localmente por palavras fixas e precisa ser confirmada; o relatório não copia o histórico, que é temporário e apagado ao finalizar, descartar ou expirar.
+
 ## Sessões
 
 1. `POST /chat/sessoes` retorna HTTP 201 com `sessao_id`, `token`, `estado`, `mensagem`, `origem`, `mensagens_restantes` e `expira_em`. Guarde o token de forma segura.

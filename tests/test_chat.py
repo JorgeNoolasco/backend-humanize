@@ -2,13 +2,14 @@
 
 from fastapi.testclient import TestClient
 from src.app import app
-from src.services import ia_service
+from src.services import chat_service, ia_service
 from src.middlewares.limite_chat import _historico
 
 
-# Cria o cliente de teste e substitui a resposta da IA por dados controlados.
+# Exercita o motor anterior isoladamente, com resposta controlada da IA.
 def client(monkeypatch, resposta):
     _historico.clear()
+    monkeypatch.setattr(chat_service, 'turno', chat_service._turno_com_ia)
     monkeypatch.setattr(ia_service, "consultar_ia", lambda _: resposta)
     return TestClient(app)
 

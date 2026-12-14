@@ -8,8 +8,39 @@ logger = logging.getLogger(__name__)
 CANARIO = prompt_service.CANARIO
 FALLBACK = 'Não consegui concluir a triagem agora. Deixe seu contato para um atendente continuar.'
 
-# Prepara contexto, consulta a IA com nova tentativa e retorna resposta ou encaminhamento.
+TIPOS_LOCAIS = {
+    'ventilacao_acabamento': (re.compile(r'\bventila(?:ção|cao)\b|\bacabamento\b', re.I), 'ventilação ou acabamento'),
+    'drenagem': (re.compile(r'\bdrenagem\b|\bdreno\b', re.I), 'drenagem'),
+    'esgoto': (re.compile(r'\besgoto\b', re.I), 'esgoto'),
+    'eletrica': (re.compile(r'\belétric[ao]\b|\beletric[ao]\b', re.I), 'instalação elétrica'),
+}
+
+
+def preparar_resumo_local(contexto):
+    """Cria rascunho limitado a rótulos fixos, sem copiar o texto do cliente."""
+    textos = [m['content'] for m in contexto.get('mensagens', []) if m['role'] == 'user']
+    encontrados = [(tipo, rotulo) for tipo, (padrao, rotulo) in TIPOS_LOCAIS.items()
+                   if any(padrao.search(texto) for texto in textos)]
+    contexto['dados'] = {}
+    if len(encontrados) == 1:
+        tipo, rotulo = encontrados[0]
+        contexto['dados']['finalidade'] = tipo
+        contexto['resumo_parcial'] = f'Possível finalidade: {rotulo}. Confirmar com o cliente.'
+    else:
+        contexto['resumo_parcial'] = 'Solicitação de atendimento; confirmar a finalidade com o cliente.'
+    contexto['informacoes_pendentes'] = ['Confirmar os detalhes da necessidade com o cliente.']
+
+
+# Texto livre pode conter dados pessoais em formas não reconhecidas pelo filtro.
+# Até existir uma forma verificável de proteger esses dados, encaminha todos os
+# turnos ao atendimento humano, sem chamar o provedor externo.
 def turno(contexto, restantes):
+    preparar_resumo_local(contexto)
+    return {'mensagem': FALLBACK, 'origem': 'sistema', 'acao': 'solicitar_contato'}
+
+
+# Motor anterior mantido para evolução e testes isolados; as rotas não o chamam.
+def _turno_com_ia(contexto, restantes):
     mensagens = contexto['mensagens']
     # Evita encaminhar ao provedor contatos em padrões reconhecíveis; não é anonimização perfeita.
     contato = re.compile(r'(?:\+?55\s*)?(?:\(?\d{2}\)?[\s.-]*)?\d{4,5}[\s.-]*\d{4}|\bme chamo\b|\bmeu nome (?:é|e)\b|[\w.+-]+@[\w.-]+\.[a-z]{2,}', re.I)

@@ -7,7 +7,7 @@ import json
 import httpx
 import pytest
 from src.config.env import settings
-from src.services import ia_service
+from src.services import chat_service, ia_service
 
 
 def abrir(client):
@@ -47,6 +47,8 @@ def test_expiracao_apaga_contexto(banco_teste):
 
 def provedor(monkeypatch):
     chamadas = []
+    # Exercita explicitamente o motor antigo, que está desativado nas rotas reais.
+    monkeypatch.setattr(chat_service, 'turno', chat_service._turno_com_ia)
     monkeypatch.setattr(settings, 'ai_api_url', 'https://example.invalid/chat/completions')
     monkeypatch.setattr(settings, 'ai_api_key', 'chave-ficticia')
     monkeypatch.setattr(settings, 'ai_model', 'modelo-ficticio')
@@ -136,6 +138,7 @@ def test_finalizar_com_falha_ia_e_descartar(banco_teste, monkeypatch):
 ])
 def test_resposta_insegura_vai_para_atendente(banco_teste, monkeypatch, resposta):
     chamadas = []
+    monkeypatch.setattr(chat_service, 'turno', chat_service._turno_com_ia)
     def consultar(payload):
         chamadas.append(payload)
         return resposta
@@ -151,6 +154,7 @@ def test_resposta_insegura_vai_para_atendente(banco_teste, monkeypatch, resposta
 def test_canario_e_injecao(banco_teste, monkeypatch):
     from src.services.chat_service import CANARIO
     chamadas = []
+    monkeypatch.setattr(chat_service, 'turno', chat_service._turno_com_ia)
     def consultar(payload):
         chamadas.append(payload)
         return json.dumps({'mensagem':CANARIO})
@@ -172,6 +176,39 @@ def test_contato_reconhecido_nao_vai_ao_provedor(banco_teste, monkeypatch):
     s = abrir(c)
     r = c.post(f"/api/chat/sessoes/{s['sessao_id']}/mensagens",headers={'X-Sessao-Token':s['token']},json={'conteudo':'Meu telefone é 31900000000'})
     assert r.json()['origem'] == 'sistema' and chamadas == []
+
+
+@pytest.mark.parametrize('texto', [
+    'Preciso de ajuda com drenagem',
+    'Sou Cliente Fictício e preciso de drenagem',
+    'Meu telefone é 31900000000',
+])
+def test_texto_livre_encaminha_sem_chamar_provedor(banco_teste, monkeypatch, texto):
+    chamadas = []
+    monkeypatch.setattr(ia_service, 'consultar_ia', lambda payload: chamadas.append(payload))
+    c = TestClient(app)
+    s = abrir(c)
+    resposta = c.post(f"/api/chat/sessoes/{s['sessao_id']}/mensagens",
+                      headers={'X-Sessao-Token': s['token']}, json={'conteudo': texto})
+    assert resposta.status_code == 200
+    assert resposta.json()['origem'] == 'sistema'
+    assert resposta.json()['acao'] == 'solicitar_contato'
+    legado = c.post('/api/chat', json={'historico': [{'remetente': 'cliente', 'conteudo': texto}]})
+    assert legado.status_code == 200 and legado.json()['tipo'] == 'encaminhar'
+    assert chamadas == []
+
+
+@pytest.mark.parametrize(('texto', 'tipo_esperado'), [
+    ('Preciso de drenagem', 'drenagem'),
+    ('Preciso de drenagem e esgoto', None),
+    ('Sou Cliente Fictício', None),
+])
+def test_resumo_local_nao_copia_o_texto(texto, tipo_esperado):
+    contexto = {'mensagens': [{'role': 'user', 'content': texto}]}
+    chat_service.preparar_resumo_local(contexto)
+    assert contexto['dados'].get('finalidade') == tipo_esperado
+    assert texto not in contexto['resumo_parcial']
+    assert 'Cliente Fictício' not in contexto['resumo_parcial']
 
 
 # Verifica: limite sessoes ativas.
@@ -206,7 +243,8 @@ def test_oito_mensagens_limpeza_e_estado_terminal(banco_teste, monkeypatch):
 # Verifica: fluxo v2 completo.
 def test_fluxo_v2_completo(banco_teste, monkeypatch):
     from src.utils.security import gerar_hash_senha
-    chamadas = provedor(monkeypatch)
+    chamadas = []
+    monkeypatch.setattr(ia_service, 'consultar_ia', lambda payload: chamadas.append(payload))
     with banco_teste.connection() as conn:
         conn.execute("INSERT INTO usuarios(nome,email,senha_hash,perfil) VALUES(%s,%s,%s,'admin')", ('Admin Demo','fluxo@example.com',gerar_hash_senha('senha-ficticia-123')))
     c = TestClient(app)
@@ -214,14 +252,19 @@ def test_fluxo_v2_completo(banco_teste, monkeypatch):
     s = abrir(c)
     h = {'X-Sessao-Token':s['token']}
     base = f"/api/chat/sessoes/{s['sessao_id']}"
-    assert c.post(base+'/mensagens',headers=h,json={'conteudo':'Preciso de drenagem'}).status_code == 200
+    assert c.post(base+'/mensagens',headers=h,json={'conteudo':'Sou Cliente Fictício e preciso de drenagem'}).status_code == 200
     assert c.post(base+'/mensagens',headers=h,json={'conteudo':'A largura é 40 cm'}).status_code == 200
     final = c.post(base+'/finalizar',headers=h,json={'nome_cliente':'Cliente Demo','telefone':'31900000000','aceite_lgpd':True})
-    assert final.status_code == 201 and len(chamadas) == 2
+    assert final.status_code == 201 and chamadas == []
     login = c.post('/api/auth/login',json={'email':'fluxo@example.com','senha':'senha-ficticia-123'}).json()
     staff = {'Authorization':'Bearer '+login['access_token']}
     assert c.get('/api/solicitacoes',headers=staff).status_code == 200
     detalhe = c.get(f"/api/solicitacoes/{final.json()['id']}",headers=staff)
-    assert detalhe.json()['relatorio']['medidas_informadas']['largura_cm'] == 40
+    relatorio = detalhe.json()['relatorio']
+    assert relatorio['medidas_informadas']['largura_cm'] is None
+    assert 'drenagem' in relatorio['resumo']
+    assert 'Cliente Fictício' not in relatorio['resumo'] and '40' not in relatorio['resumo']
+    with banco_teste.connection() as conn:
+        assert conn.execute('SELECT contexto FROM chat_sessoes WHERE id=%s', (s['sessao_id'],)).fetchone()['contexto'] == {}
     assert detalhe.json()['link_whatsapp'].startswith('https://wa.me/5531900000000')
     assert c.patch(f"/api/solicitacoes/{final.json()['id']}",headers=staff,json={'status':'em_atendimento'}).status_code == 200

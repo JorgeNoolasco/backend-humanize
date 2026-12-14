@@ -8,4 +8,4 @@
 - [x] Finalização transacional, descarte e eliminação do contexto.
 - [x] Documentação, revisão de segurança e testes finais executados no ambiente isolado.
 
-A branch parte da implementação v0.1. Foram executados 32 testes com PostgreSQL isolado e IA simulada; os riscos e as pendências estão em `SEGURANCA.md` e `TESTES.md`. Não há garantia de detecção completa de dados pessoais digitados no chat, nem foi realizado teste com provedor ou front-end reais; essas condições impedem considerar o sistema pronto para dados reais.
+A branch parte da implementação v0.1. O chat passou a encaminhar ao atendente sem IA externa, pois a detecção de dados pessoais em texto livre não é garantida. O relatório usa somente rótulos locais e deve ser confirmado pelo atendente. O motor anterior permanece para evolução e testes isolados; a triagem conversacional está pendente. Os riscos e as evidências estão em `SEGURANCA.md` e `TESTES.md`. Não houve teste com provedor ou front-end reais.

@@ -1,12 +1,12 @@
 # EcoCaixas — backend v0.2
 
-API FastAPI/PostgreSQL para catálogo, triagem por IA, solicitação e atendimento humano. O seed contém somente produtos `[DEMO]`; não representa o catálogo da empresa. A conversa fica em uma sessão temporária e é apagada ao finalizar, descartar ou expirar.
+API FastAPI/PostgreSQL para catálogo, solicitação e atendimento humano. Por proteção de privacidade, a triagem conversacional externa está desativada e o chat encaminha para um atendente. O seed contém somente produtos `[DEMO]`; não representa o catálogo da empresa. O contexto da conversa é temporário e é apagado ao finalizar, descartar ou expirar.
 
 O objetivo é organizar a necessidade relatada pelo cliente e entregá-la a um atendente humano para continuidade pelo WhatsApp. A IA não substitui uma avaliação técnica nem realiza orçamento. A stack principal usa Python 3.11+, FastAPI, Pydantic v2, PostgreSQL com Psycopg 3, HTTPX, PyJWT, Argon2 e Pytest.
 
 ## Arquitetura e diretórios
 
-O front-end consome o FastAPI; os controladores chamam serviços Python, que consultam repositórios PostgreSQL e, no chat, um provedor de IA configurável. Os relatórios e solicitações são disponibilizados ao painel do atendente.
+O front-end consome o FastAPI; os controladores chamam serviços Python, que consultam repositórios PostgreSQL. O motor de IA anterior está preservado para evolução e testes isolados, mas as rotas não enviam mensagens ao provedor. Os relatórios e solicitações são disponibilizados ao painel do atendente.
 
 | Diretório | Responsabilidade |
 |---|---|
@@ -38,10 +38,11 @@ As branches abaixo apontam para marcos existentes do histórico, em ordem de dep
 | `feature/security` | Regras adicionais para arquivos sensíveis locais |
 | `docs/documentation` | Documentação integrada e orientações de execução |
 | `docs/annotated-backend` | Comentários da implementação atual e documentação das estruturas SQL |
+| `feature/privacy-handoff` | Encaminhamento sem envio de texto à IA e resumo local limitado |
 
 O histórico anterior foi mantido como estava, inclusive mensagens já existentes em português. Commits posteriores seguem Conventional Commits em inglês.
 
-**Antes de usar dados reais:** o filtro de contato no texto livre é parcial. Não há garantia de que todo nome, telefone ou outro dado pessoal seja detectado antes do envio ao provedor. As guardas e o prompt também não garantem ausência de alucinações ou prompt injection. Consulte [segurança](docs/SEGURANCA.md).
+**Estado do chat:** as duas rotas de chat encaminham ao atendente sem chamar o provedor externo, pois um filtro de texto livre não garante a detecção de todos os dados pessoais. A triagem local registra apenas uma possível categoria a confirmar, sem copiar as mensagens para o relatório. Informações como medidas e local devem ser obtidas pelo atendente. O contexto temporário ainda contém as mensagens até a finalização, descarte ou expiração. Consulte [segurança](docs/SEGURANCA.md).
 
 ## Instalação no Windows / PowerShell
 
@@ -89,7 +90,7 @@ Copy-Item .env.example .env
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Preencha `DATABASE_URL`, `TEST_DATABASE_URL`, `JWT_SECRET`, `AI_API_URL`, `AI_MODEL` e `AI_API_KEY`. Escolha o modelo e confirme sua disponibilidade no provedor. Para exemplos de endpoints compatíveis, consulte [Gemini](https://ai.google.dev/gemini-api/docs/openai) e [Groq](https://console.groq.com/docs/api-reference). Sem configuração de IA, o chat encaminha para atendimento humano.
+Preencha `DATABASE_URL`, `TEST_DATABASE_URL` e `JWT_SECRET`. As variáveis de IA permanecem no exemplo para desenvolvimento futuro; configurá-las não ativa o envio de mensagens ao provedor.
 
 7. Crie o primeiro administrador, com senha digitada sem eco:
 
@@ -113,7 +114,7 @@ python -m pytest -q --cov=src --cov-report=term
 
 `TEST_DATABASE_URL` deve apontar para um banco isolado cujo nome contenha `test`: os testes removem e recriam tabelas nele. Sem essa variável, testes de banco são ignorados. Ao terminar a configuração, remova a senha da sessão: `Remove-Item Env:PGPASSWORD`.
 
-11. Exemplo de fluxo (com provedor configurado ou fallback):
+11. Exemplo de fluxo com encaminhamento ao atendente:
 
 ```powershell
 $api = 'http://localhost:8000/api'
@@ -144,7 +145,7 @@ Prefixo `/api`. O contrato completo e exemplos estão em [CONTRATO_V0_2.md](docs
 | GET `/solicitacoes`, `/solicitacoes/{id}`, `/solicitacoes/{id}/relatorio`, `/solicitacoes/{id}/whatsapp`; PATCH `/solicitacoes/{id}` e `/status` | funcionário ou admin |
 | POST/PUT/DELETE de produtos; POST/PUT de categorias; GET/POST/PATCH de usuários | admin |
 
-O login retorna token Bearer com prazo de validade; logout não revoga o token. Os limites por IP são em memória e por processo; para múltiplas instâncias é necessária proteção compartilhada na infraestrutura. As sessões ficam no PostgreSQL. O limite de mensagens e a atualização do contexto são serializados por bloqueio da linha durante a chamada à IA, o que pode aumentar espera e uso de conexões.
+O login retorna token Bearer com prazo de validade; logout não revoga o token. Os limites por IP são em memória e por processo; para múltiplas instâncias é necessária proteção compartilhada na infraestrutura. As sessões ficam no PostgreSQL. O limite de mensagens e a atualização do contexto são serializados por bloqueio da linha.
 
 ## Sessões, configuração e operação
 
@@ -161,6 +162,6 @@ O front-end deve renderizar o texto com `textContent`, nunca interpretar a respo
 - `JWT_SECRET` inválido: gere um segredo aleatório com pelo menos 32 caracteres.
 - Erro ao conectar ao banco: confira serviço, porta, usuário, senha e URL.
 - `psql` não encontrado: ajuste o PATH conforme a etapa 3.
-- Chat retorna `origem: sistema`: provedor indisponível, não configurado ou resposta recusada pelas guardas. A finalização continua disponível.
+- Chat retorna `origem: sistema`: o encaminhamento ao atendente é o comportamento atual. A finalização continua disponível.
 - Sessão 404: confira ID e `X-Sessao-Token`; sessão vencida retorna 410.
 - A lista de testes mostra `skipped`: configure um banco de teste isolado na variável indicada acima.

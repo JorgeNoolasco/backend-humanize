@@ -115,6 +115,7 @@ def enviar_mensagem(identificador, token, conteudo):
 
 # Descarta o contexto ou cria solicitação e relatório em uma transação.
 def finalizar(identificador, token, dados):
+    from src.services.chat_service import preparar_resumo_local
     from src.services.relatorio_service import montar_relatorio
     from src.repositories.solicitacoes_repository import criar_na_conexao
     with sessao_bloqueada(identificador, token) as (conn, sessao):
@@ -128,6 +129,7 @@ def finalizar(identificador, token, dados):
             return 200, {'estado':'finalizada'}
         if sessao['mensagens_cliente'] < 1:
             raise AppError('Envie uma mensagem antes de finalizar.', 400, 'VALIDACAO')
+        preparar_resumo_local(sessao['contexto'])
         tipo, relatorio = montar_relatorio(sessao['contexto'])
         resultado = criar_na_conexao(conn, {'nome_cliente':dados.nome_cliente, 'telefone':dados.telefone,
                                             'relatorio':relatorio}, tipo=tipo)

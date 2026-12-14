@@ -63,8 +63,8 @@ def montar_relatorio(contexto):
     if any(v is None for v in medidas.values()): pendencias.append('Confirmar medidas necessárias.')
     if not dados.get('local_instalacao'): pendencias.append('Confirmar local e circulação.')
     if dados.get('sob_medida') is None: pendencias.append('Confirmar necessidade de pedido sob medida.')
-    # Em falha total da IA, apenas o mínimo das mensagens é levado ao atendente.
-    resumo = contexto.get('resumo_parcial') or ' '.join(m['content'] for m in contexto.get('mensagens', []) if m['role'] == 'user')[:1000]
+    # Nunca copia o histórico como substituto de um resumo estruturado.
+    resumo = contexto.get('resumo_parcial') or 'Solicitação de atendimento; confirmar a necessidade com o cliente.'
     return tipo, {'resumo':resumo or None, 'finalidade':finalidade, 'medidas_informadas':medidas,
                   'local_instalacao':dados.get('local_instalacao'), 'produtos_relacionados':dados.get('produtos_relacionados', []),
                   'sob_medida':dados.get('sob_medida'), 'informacoes_pendentes':list(dict.fromkeys(pendencias))[:10],

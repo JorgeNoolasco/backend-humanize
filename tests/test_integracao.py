@@ -7,7 +7,7 @@ from src.middlewares.limite_chat import _historico
 from src.utils.security import gerar_hash_senha
 
 
-# Exercita catálogo, IA simulada, criação, login, detalhe e atualização no banco isolado.
+# Exercita catálogo, encaminhamento, criação, login e atendimento no banco isolado.
 def test_fluxo_com_banco(banco_teste, monkeypatch):
     with banco_teste.connection() as conn:
         conn.execute("INSERT INTO usuarios(nome,email,senha_hash,perfil) VALUES(%s,%s,%s,'admin')", ("Admin Demo", "admin@example.com", gerar_hash_senha("senha-ficticia-123")))
@@ -17,8 +17,8 @@ def test_fluxo_com_banco(banco_teste, monkeypatch):
     catalogo = c.get("/api/produtos")
     assert catalogo.status_code == 200 and len(catalogo.json()) >= 3
     chat = c.post("/api/chat", json={"historico":[{"remetente":"cliente", "conteudo":"Preciso de drenagem"}]})
-    assert chat.json()["tipo"] == "relatorio"
-    criada = c.post("/api/solicitacoes", json={"nome_cliente":"Cliente Fictício","telefone":"31900000000","aceite_lgpd":True,"relatorio":chat.json()["relatorio"]})
+    assert chat.json()["tipo"] == "encaminhar"
+    criada = c.post("/api/solicitacoes", json={"nome_cliente":"Cliente Fictício","telefone":"31900000000","aceite_lgpd":True,"relatorio":{"tipo_solicitacao":"drenagem"}})
     assert criada.status_code == 201 and "telefone" not in criada.text
     login = c.post("/api/auth/login", json={"email":"admin@example.com","senha":"senha-ficticia-123"})
     assert login.status_code == 200
