@@ -47,3 +47,22 @@ def validar_e_fundir(resposta, contexto, produtos, canario):
     if saida['resumo_parcial']:
         contexto['resumo_parcial'] = saida['resumo_parcial']
     return saida
+
+
+def montar_relatorio(contexto):
+    from src.repositories.solicitacoes_repository import ROTULOS
+    dados = contexto.get('dados') or {}
+    tipo = dados.get('finalidade') or 'outro'
+    finalidade = dados.get('finalidade_descricao') if tipo == 'outro' else ROTULOS.get(tipo)
+    medidas = {k:dados.get(k) for k in ('largura_cm','comprimento_cm','altura_cm')}
+    pendencias = list(contexto.get('informacoes_pendentes') or [])
+    if not dados.get('finalidade'): pendencias.append('Confirmar finalidade.')
+    if any(v is None for v in medidas.values()): pendencias.append('Confirmar medidas necessárias.')
+    if not dados.get('local_instalacao'): pendencias.append('Confirmar local e circulação.')
+    if dados.get('sob_medida') is None: pendencias.append('Confirmar necessidade de pedido sob medida.')
+    # Em falha total da IA, apenas o mínimo das mensagens é levado ao atendente.
+    resumo = contexto.get('resumo_parcial') or ' '.join(m['content'] for m in contexto.get('mensagens', []) if m['role'] == 'user')[:1000]
+    return tipo, {'resumo':resumo or None, 'finalidade':finalidade, 'medidas_informadas':medidas,
+                  'local_instalacao':dados.get('local_instalacao'), 'produtos_relacionados':dados.get('produtos_relacionados', []),
+                  'sob_medida':dados.get('sob_medida'), 'informacoes_pendentes':list(dict.fromkeys(pendencias))[:10],
+                  'validacao_tecnica_necessaria':True, 'encaminhar_atendente':True}

@@ -9,17 +9,42 @@ def data_utc(valor):
     return valor.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def criar(d):
+ROTULOS = {'ventilacao_acabamento':'Ventilação e acabamento', 'drenagem':'Drenagem',
+           'esgoto':'Esgoto', 'eletrica':'Instalações elétricas', 'outro':'Outro'}
+
+
+def normalizar_relatorio(r):
+    """Adapta o corpo público v0.1 ou v0.2 sem confiar em campos adicionais."""
+    if 'tipo_solicitacao' in r:
+        tipo = r['tipo_solicitacao']
+        return tipo, {'resumo':r['resumo'], 'finalidade':ROTULOS[tipo],
+            'medidas_informadas':{'largura_cm':None,'comprimento_cm':None,'altura_cm':None},
+            'local_instalacao':None if r['local_instalacao']=='Não informado' else r['local_instalacao'],
+            'sob_medida':r['sob_medida'], 'informacoes_pendentes':r['informacoes_pendentes'],
+            'produtos_relacionados':r['produtos_interesse']}
+    finalidade = r.get('finalidade')
+    tipo = next((slug for slug, nome in ROTULOS.items() if finalidade and finalidade.casefold() in (slug, nome.casefold())), 'outro')
+    return tipo, r
+
+
+def criar_na_conexao(conn, d, tipo=None):
     r = d["relatorio"]
+    inferido, r = normalizar_relatorio(r)
+    tipo = tipo or inferido
+    row = conn.execute("""INSERT INTO solicitacoes(nome_cliente,telefone,tipo_solicitacao,aceite_lgpd,aceite_lgpd_em)
+      VALUES(%s,%s,%s,TRUE,NOW()) RETURNING id,status""",(d["nome_cliente"],d["telefone"],tipo)).fetchone()
+    sid = row['id']
+    conn.execute("""INSERT INTO relatorios(solicitacao_id,resumo,finalidade,medidas_informadas,local_instalacao,informacoes_pendentes,sob_medida,validacao_tecnica_necessaria,encaminhar_atendente)
+      VALUES(%s,%s,%s,%s,%s,%s,%s,TRUE,TRUE)""",(sid,r.get('resumo'),r.get('finalidade'),Jsonb(r['medidas_informadas']),r.get('local_instalacao'),Jsonb(r.get('informacoes_pendentes',[])),r.get('sob_medida')))
+    conn.execute("INSERT INTO solicitacao_produto(solicitacao_id,produto_id) SELECT %s,id FROM produtos WHERE id=ANY(%s) ON CONFLICT DO NOTHING",(sid,r.get('produtos_relacionados',[])))
+    return {**row,"mensagem":"Solicitação enviada! Em breve entraremos em contato pelo WhatsApp."}
+
+
+def criar(d):
     with get_db() as conn:
-        row = conn.execute("""INSERT INTO solicitacoes(nome_cliente,telefone,tipo_solicitacao,aceite_lgpd,aceite_lgpd_em)
-          VALUES(%s,%s,%s,TRUE,NOW()) RETURNING id,status""",(d["nome_cliente"],d["telefone"],r["tipo_solicitacao"])).fetchone()
-        sid = row["id"]
-        conn.execute("""INSERT INTO relatorios(solicitacao_id,resumo,necessidade,medidas_informadas,local_instalacao,circulacao,informacoes_pendentes,sob_medida,encaminhar_funcionario)
-          VALUES(%s,%s,%s,%s,%s,%s,%s,%s,TRUE)""",(sid,r["resumo"],r["necessidade"],r["medidas_informadas"],r["local_instalacao"],r["circulacao"],Jsonb(r["informacoes_pendentes"]),r["sob_medida"]))
-        conn.execute("INSERT INTO solicitacao_produto(solicitacao_id,produto_id) SELECT %s,id FROM produtos WHERE id=ANY(%s) ON CONFLICT DO NOTHING",(sid,r["produtos_interesse"]))
+        resultado = criar_na_conexao(conn, d)
         conn.commit()
-        return {**row,"mensagem":"Solicitação enviada! Em breve entraremos em contato pelo WhatsApp."}
+        return resultado
 
 
 def listar(status=None, sob_medida=None, tipo=None, limite=50, deslocamento=0):
@@ -40,10 +65,9 @@ def _obter(conn, sid):
     s=conn.execute("""SELECT id,nome_cliente,telefone,tipo_solicitacao,status,usuario_responsavel,criado_em AS data_criacao FROM solicitacoes WHERE id=%s""",(sid,)).fetchone()
     if not s: raise AppError("Solicitação não encontrada.",404,"NAO_ENCONTRADO")
     s["data_criacao"] = data_utc(s["data_criacao"])
-    r=conn.execute("""SELECT resumo,necessidade,medidas_informadas,local_instalacao,circulacao,informacoes_pendentes,sob_medida,encaminhar_funcionario FROM relatorios WHERE solicitacao_id=%s""",(sid,)).fetchone()
+    r=conn.execute("""SELECT resumo,finalidade,medidas_informadas,local_instalacao,informacoes_pendentes,sob_medida,validacao_tecnica_necessaria,encaminhar_atendente FROM relatorios WHERE solicitacao_id=%s""",(sid,)).fetchone()
     produtos=conn.execute("SELECT p.id,p.nome FROM produtos p JOIN solicitacao_produto sp ON sp.produto_id=p.id WHERE sp.solicitacao_id=%s ORDER BY p.id",(sid,)).fetchall()
-    r["tipo_solicitacao"]=s["tipo_solicitacao"]
-    r["produtos_interesse"]=[p["id"] for p in produtos]
+    r["produtos_relacionados"]=produtos
     s["relatorio"]=r
     s["produtos_interesse"]=produtos
     s["link_whatsapp"]=montar_link(s["telefone"],s["nome_cliente"],s["tipo_solicitacao"])

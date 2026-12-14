@@ -87,3 +87,34 @@ def test_limite_concorrente(banco_teste, monkeypatch):
     with ThreadPoolExecutor(max_workers=2) as executor:
         resultados = sorted(executor.map(enviar, range(2)))
     assert resultados == [200,429]
+
+
+def test_finalizar_com_falha_ia_e_descartar(banco_teste, monkeypatch):
+    from src.utils.security import gerar_hash_senha
+    monkeypatch.setattr(settings, 'ai_api_key', '')
+    c = TestClient(app)
+    s = abrir(c)
+    base = f"/api/chat/sessoes/{s['sessao_id']}"
+    h = {'X-Sessao-Token':s['token']}
+    resposta = c.post(base+'/mensagens',headers=h,json={'conteudo':'Necessito drenagem'})
+    assert resposta.status_code == 200 and resposta.json()['origem'] == 'sistema'
+    assert c.post(base+'/finalizar',headers=h,json={'nome_cliente':'Cliente Demo','telefone':'31900000000','aceite_lgpd':False}).status_code == 400
+    final = c.post(base+'/finalizar',headers=h,json={'nome_cliente':'Cliente Demo','telefone':'31900000000','aceite_lgpd':True})
+    assert final.status_code == 201 and 'telefone' not in final.text
+    with banco_teste.connection() as conn:
+        row = conn.execute('SELECT estado,contexto FROM chat_sessoes WHERE id=%s',(s['sessao_id'],)).fetchone()
+        assert row['estado'] == 'encaminhada' and row['contexto'] == {}
+        conn.execute("INSERT INTO usuarios(nome,email,senha_hash,perfil) VALUES(%s,%s,%s,'admin')",('Admin Demo','v2@example.com',gerar_hash_senha('senha-ficticia-123')))
+    assert c.post(base+'/mensagens',headers=h,json={'conteudo':'Mais uma'}).status_code == 409
+    login = c.post('/api/auth/login',json={'email':'v2@example.com','senha':'senha-ficticia-123'}).json()
+    staff = {'Authorization':'Bearer '+login['access_token']}
+    relatorio = c.get(f"/api/solicitacoes/{final.json()['id']}/relatorio",headers=staff).json()
+    assert relatorio['medidas_informadas']['largura_cm'] is None
+    assert relatorio['sob_medida'] is None and relatorio['encaminhar_atendente'] is True
+    outro = abrir(c)
+    outro_base = f"/api/chat/sessoes/{outro['sessao_id']}"
+    oh = {'X-Sessao-Token':outro['token']}
+    c.post(outro_base+'/mensagens',headers=oh,json={'conteudo':'Esgoto'})
+    assert c.post(outro_base+'/finalizar',headers=oh,json={'descartar':True}).json()['estado'] == 'finalizada'
+    with banco_teste.connection() as conn:
+        assert conn.execute('SELECT count(*) AS n FROM solicitacoes').fetchone()['n'] == 1

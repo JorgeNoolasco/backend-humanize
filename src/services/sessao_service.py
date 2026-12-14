@@ -102,3 +102,23 @@ def enviar_mensagem(identificador, token, conteudo):
         conn.commit()
         return {'sessao_id': str(sessao['id']), 'estado': estado, **resposta,
                 'mensagens_restantes': restantes, 'expira_em': iso(atualizada['expira_em'])}
+
+
+def finalizar(identificador, token, dados):
+    from src.services.relatorio_service import montar_relatorio
+    from src.repositories.solicitacoes_repository import criar_na_conexao
+    with sessao_bloqueada(identificador, token) as (conn, sessao):
+        if sessao['estado'] not in ('em_triagem', 'aguardando_dados'):
+            raise AppError('A sessão não pode ser finalizada.', 409, 'ESTADO_INVALIDO')
+        if dados.descartar:
+            conn.execute("UPDATE chat_sessoes SET estado='finalizada',contexto='{}'::jsonb,atualizado_em=NOW() WHERE id=%s", (sessao['id'],))
+            conn.commit()
+            return 200, {'estado':'finalizada'}
+        if sessao['mensagens_cliente'] < 1:
+            raise AppError('Envie uma mensagem antes de finalizar.', 400, 'VALIDACAO')
+        tipo, relatorio = montar_relatorio(sessao['contexto'])
+        resultado = criar_na_conexao(conn, {'nome_cliente':dados.nome_cliente, 'telefone':dados.telefone,
+                                            'relatorio':relatorio}, tipo=tipo)
+        conn.execute("UPDATE chat_sessoes SET estado='encaminhada',contexto='{}'::jsonb,solicitacao_id=%s,atualizado_em=NOW() WHERE id=%s", (resultado['id'],sessao['id']))
+        conn.commit()
+        return 201, resultado

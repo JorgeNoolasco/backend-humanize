@@ -1,6 +1,6 @@
 import re
 from typing import Annotated, Literal, Union
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 from src.validators.solicitacao_validator import Relatorio
 
 
@@ -32,6 +32,23 @@ class MensagemSessao(BaseModel):
         if re.search(r'[\x00-\x1f\x7f]', value):
             raise ValueError('Conteúdo contém caracteres de controle')
         return value
+
+
+class FinalizarSessao(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    descartar: StrictBool = False
+    nome_cliente: str | None = Field(default=None, min_length=2, max_length=100)
+    telefone: str | None = Field(default=None, pattern=r'^[0-9]{10,11}$')
+    aceite_lgpd: StrictBool | None = None
+
+    @model_validator(mode='after')
+    def validar_opcao(self):
+        if self.descartar:
+            if self.nome_cliente is not None or self.telefone is not None or self.aceite_lgpd is not None:
+                raise ValueError('Não envie contato ao descartar')
+        elif not self.nome_cliente or not self.telefone or self.aceite_lgpd is not True:
+            raise ValueError('Nome, telefone e aceite são obrigatórios')
+        return self
 
 
 class Pergunta(BaseModel):

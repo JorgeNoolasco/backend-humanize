@@ -29,11 +29,36 @@ class Relatorio(Entrada):
         return value
 
 
+class Medidas(Entrada):
+    largura_cm: float | None = Field(default=None, gt=0, le=10000)
+    comprimento_cm: float | None = Field(default=None, gt=0, le=10000)
+    altura_cm: float | None = Field(default=None, gt=0, le=10000)
+
+
+class RelatorioV2(Entrada):
+    resumo: str | None = Field(default=None, max_length=2000)
+    finalidade: str | None = Field(default=None, max_length=500)
+    medidas_informadas: Medidas = Field(default_factory=Medidas)
+    local_instalacao: str | None = Field(default=None, max_length=1000)
+    produtos_relacionados: list[int] = Field(default_factory=list, max_length=50)
+    sob_medida: bool | None = None
+    informacoes_pendentes: list[str] = Field(default_factory=list, max_length=10)
+    validacao_tecnica_necessaria: bool = True
+    encaminhar_atendente: bool = True
+
+    @field_validator('informacoes_pendentes')
+    @classmethod
+    def pendencias_validas(cls, value):
+        if any(not item.strip() or len(item) > 500 for item in value):
+            raise ValueError('Pendência inválida')
+        return value
+
+
 class SolicitacaoInput(Entrada):
     nome_cliente: str = Field(min_length=2, max_length=100)
     telefone: str = Field(pattern=r"^[0-9]{10,11}$")
     aceite_lgpd: StrictBool
-    relatorio: Relatorio
+    relatorio: Relatorio | RelatorioV2
 
     @field_validator("aceite_lgpd")
     @classmethod

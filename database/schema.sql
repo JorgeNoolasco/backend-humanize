@@ -35,10 +35,10 @@ CREATE TABLE IF NOT EXISTS solicitacao_produto (
 );
 CREATE TABLE IF NOT EXISTS relatorios (
  id BIGSERIAL PRIMARY KEY, solicitacao_id BIGINT UNIQUE NOT NULL REFERENCES solicitacoes(id) ON DELETE CASCADE,
- resumo TEXT NOT NULL DEFAULT 'Não informado', necessidade TEXT NOT NULL DEFAULT 'Não informado',
- medidas_informadas TEXT NOT NULL DEFAULT 'Não informado', local_instalacao TEXT NOT NULL DEFAULT 'Não informado',
- circulacao TEXT NOT NULL DEFAULT 'Não informado', informacoes_pendentes JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(informacoes_pendentes)='array'),
- sob_medida BOOLEAN NOT NULL DEFAULT FALSE, encaminhar_funcionario BOOLEAN NOT NULL DEFAULT TRUE, criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+ resumo TEXT, finalidade TEXT, medidas_informadas JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(medidas_informadas)='object'),
+ local_instalacao TEXT, informacoes_pendentes JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(informacoes_pendentes)='array'),
+ sob_medida BOOLEAN, validacao_tecnica_necessaria BOOLEAN NOT NULL DEFAULT TRUE,
+ encaminhar_atendente BOOLEAN NOT NULL DEFAULT TRUE, criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 -- A sessão é temporária; contexto é apagado ao encerrar ou expirar.
 CREATE TABLE IF NOT EXISTS chat_sessoes (

@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Header, Request
-from src.validators.chat_validator import ChatInput, MensagemSessao
-from src.middlewares.limite_chat import limite_chat, _limitar
+from src.validators.chat_validator import ChatInput, MensagemSessao, FinalizarSessao
+from src.middlewares.limite_chat import limite_chat, _limitar, limitar_solicitacao
+from fastapi.responses import JSONResponse
 from src.config.env import settings
 from src.controllers.chat_controller import conversar
 from src.services import sessao_service
@@ -23,6 +24,15 @@ def mensagem_sessao(sessao_id: str, payload: MensagemSessao, request: Request,
                     token: str | None = Header(default=None, alias='X-Sessao-Token')):
     _limitar(request, 'mensagens_sessao', settings.chat_mensagens_por_ip_hora, 3600)
     return sessao_service.enviar_mensagem(sessao_id, token, payload.conteudo)
+
+
+@router.post('/sessoes/{sessao_id}/finalizar', status_code=201)
+def finalizar_sessao(sessao_id: str, payload: FinalizarSessao, request: Request,
+                     token: str | None = Header(default=None, alias='X-Sessao-Token')):
+    if not payload.descartar:
+        limitar_solicitacao(request)
+    status, resultado = sessao_service.finalizar(sessao_id, token, payload)
+    return JSONResponse(status_code=status, content=resultado)
 
 
 @router.post("", dependencies=[Depends(limite_chat)])

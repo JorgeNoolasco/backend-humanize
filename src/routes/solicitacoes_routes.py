@@ -29,6 +29,14 @@ def patch_solicitacao(solicitacao_id: int, payload: SolicitacaoPatch, usuario=De
     return repo.atualizar(solicitacao_id,payload.model_dump(),usuario)
 
 
+@router.patch("/{solicitacao_id}/status")
+def patch_status(solicitacao_id: int, payload: SolicitacaoPatch, usuario=Depends(usuario_atual)):
+    if payload.status is None or payload.sob_medida is not None:
+        from src.utils.app_error import AppError
+        raise AppError('Informe apenas o status.', 400, 'VALIDACAO')
+    return repo.atualizar(solicitacao_id, payload.model_dump(), usuario)
+
+
 @router.get("/{solicitacao_id}/relatorio")
 def relatorio(solicitacao_id: int, usuario=Depends(usuario_atual)): return repo.obter(solicitacao_id)["relatorio"]
 

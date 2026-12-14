@@ -30,10 +30,10 @@ CREATE TABLE solicitacoes (
 CREATE TABLE solicitacao_produto (solicitacao_id BIGINT REFERENCES solicitacoes(id) ON DELETE CASCADE, produto_id BIGINT REFERENCES produtos(id) ON DELETE RESTRICT, PRIMARY KEY(solicitacao_id,produto_id));
 CREATE TABLE relatorios (
  id BIGSERIAL PRIMARY KEY, solicitacao_id BIGINT UNIQUE NOT NULL REFERENCES solicitacoes(id) ON DELETE CASCADE,
- resumo TEXT NOT NULL DEFAULT 'Não informado', necessidade TEXT NOT NULL DEFAULT 'Não informado', medidas_informadas TEXT NOT NULL DEFAULT 'Não informado',
- local_instalacao TEXT NOT NULL DEFAULT 'Não informado', circulacao TEXT NOT NULL DEFAULT 'Não informado',
+ resumo TEXT, finalidade TEXT, medidas_informadas JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(medidas_informadas)='object'),
+ local_instalacao TEXT,
  informacoes_pendentes JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(informacoes_pendentes)='array'),
- sob_medida BOOLEAN NOT NULL DEFAULT FALSE, encaminhar_funcionario BOOLEAN NOT NULL DEFAULT TRUE, criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+ sob_medida BOOLEAN, validacao_tecnica_necessaria BOOLEAN NOT NULL DEFAULT TRUE, encaminhar_atendente BOOLEAN NOT NULL DEFAULT TRUE, criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_produtos_ativo ON produtos(ativo);
 CREATE INDEX IF NOT EXISTS idx_produto_aplicacoes_aplicacao ON produto_aplicacoes(aplicacao_id);

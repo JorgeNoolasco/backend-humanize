@@ -25,6 +25,8 @@ def banco_teste(monkeypatch):
         atual = conn.execute("SELECT current_database() AS nome").fetchone()["nome"]
         if atual != nome or "test" not in atual.lower():
             pytest.fail("Conexão aponta para banco diferente ou sem test no nome")
+        # O teste executa esquema do zero no banco isolado, inclusive após mudança de versão.
+        conn.execute("DROP TABLE IF EXISTS relatorios, chat_sessoes CASCADE")
         conn.execute(Path("database/schema.sql").read_text(encoding="utf-8"), prepare=False)
         conn.execute("TRUNCATE usuarios,aplicacoes,categorias,produtos,produto_aplicacoes,solicitacoes,solicitacao_produto,relatorios,chat_sessoes RESTART IDENTITY CASCADE")
         conn.execute(Path("database/seed.sql").read_text(encoding="utf-8"), prepare=False)
