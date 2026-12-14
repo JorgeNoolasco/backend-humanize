@@ -1,27 +1,61 @@
+from psycopg.types.json import Jsonb
 from src.config.db import get_db
+from src.services.whatsapp_service import montar_link
+from src.utils.app_error import AppError
+
 
 def criar(d):
+    r = d["relatorio"]
     with get_db() as conn:
-        row = conn.execute("""INSERT INTO solicitacoes
-            (nome_cliente,telefone,email,mensagem_inicial,consentimento_dados)
-            VALUES (%s,%s,%s,%s,%s)
-            RETURNING id,nome_cliente,telefone,status,criado_em""",
-            (d["nome_cliente"],d["telefone"],d.get("email"),d["mensagem_inicial"],d["consentimento_dados"])).fetchone()
+        row = conn.execute("""INSERT INTO solicitacoes(nome_cliente,telefone,tipo_solicitacao,aceite_lgpd,aceite_lgpd_em)
+          VALUES(%s,%s,%s,TRUE,NOW()) RETURNING id,status""",(d["nome_cliente"],d["telefone"],r["tipo_solicitacao"])).fetchone()
+        sid = row["id"]
+        conn.execute("""INSERT INTO relatorios(solicitacao_id,resumo,necessidade,medidas_informadas,local_instalacao,circulacao,informacoes_pendentes,sob_medida,encaminhar_funcionario)
+          VALUES(%s,%s,%s,%s,%s,%s,%s,%s,TRUE)""",(sid,r["resumo"],r["necessidade"],r["medidas_informadas"],r["local_instalacao"],r["circulacao"],Jsonb(r["informacoes_pendentes"]),r["sob_medida"]))
+        conn.execute("INSERT INTO solicitacao_produto(solicitacao_id,produto_id) SELECT %s,id FROM produtos WHERE id=ANY(%s) ON CONFLICT DO NOTHING",(sid,r["produtos_interesse"]))
         conn.commit()
-        return dict(row)
+        return {**row,"mensagem":"Solicitação enviada! Em breve entraremos em contato pelo WhatsApp."}
 
-def listar():
-    with get_db() as conn:
-        return [dict(r) for r in conn.execute("SELECT id,nome_cliente,telefone,status,criado_em FROM solicitacoes ORDER BY criado_em DESC").fetchall()]
 
-def obter(solicitacao_id):
+def listar(status=None, sob_medida=None, tipo=None, limite=50, deslocamento=0):
+    sql = """SELECT s.id,s.nome_cliente,s.tipo_solicitacao,r.resumo,r.sob_medida,s.status,s.usuario_responsavel,s.criado_em AS data_criacao
+      FROM solicitacoes s JOIN relatorios r ON r.solicitacao_id=s.id WHERE TRUE"""
+    params=[]
+    if status is not None: sql += " AND s.status=%s"; params.append(status)
+    if sob_medida is not None: sql += " AND r.sob_medida=%s"; params.append(sob_medida)
+    if tipo is not None: sql += " AND s.tipo_solicitacao=%s"; params.append(tipo)
     with get_db() as conn:
-        row = conn.execute("SELECT * FROM solicitacoes WHERE id=%s", (solicitacao_id,)).fetchone()
-        return dict(row) if row else None
+        return conn.execute(sql+" ORDER BY s.criado_em DESC LIMIT %s OFFSET %s",params+[limite,deslocamento]).fetchall()
 
-def registrar_mensagem(solicitacao_id, remetente, conteudo):
+
+def _obter(conn, sid):
+    s=conn.execute("""SELECT id,nome_cliente,telefone,tipo_solicitacao,status,usuario_responsavel,criado_em AS data_criacao FROM solicitacoes WHERE id=%s""",(sid,)).fetchone()
+    if not s: raise AppError("Solicitação não encontrada.",404,"NAO_ENCONTRADO")
+    r=conn.execute("""SELECT resumo,necessidade,medidas_informadas,local_instalacao,circulacao,informacoes_pendentes,sob_medida,encaminhar_funcionario FROM relatorios WHERE solicitacao_id=%s""",(sid,)).fetchone()
+    produtos=conn.execute("SELECT p.id,p.nome FROM produtos p JOIN solicitacao_produto sp ON sp.produto_id=p.id WHERE sp.solicitacao_id=%s ORDER BY p.id",(sid,)).fetchall()
+    r["tipo_solicitacao"]=s["tipo_solicitacao"]
+    r["produtos_interesse"]=[p["id"] for p in produtos]
+    s["relatorio"]=r
+    s["produtos_interesse"]=produtos
+    s["link_whatsapp"]=montar_link(s["telefone"],s["nome_cliente"],s["tipo_solicitacao"])
+    return s
+
+
+def obter(sid):
+    with get_db() as conn: return _obter(conn,sid)
+
+
+def atualizar(sid, d, usuario):
     with get_db() as conn:
-        row = conn.execute("INSERT INTO mensagens(solicitacao_id,remetente,conteudo) VALUES(%s,%s,%s) RETURNING id",
-                           (solicitacao_id,remetente,conteudo)).fetchone()
+        atual=conn.execute("SELECT usuario_responsavel FROM solicitacoes WHERE id=%s FOR UPDATE",(sid,)).fetchone()
+        if not atual: raise AppError("Solicitação não encontrada.",404,"NAO_ENCONTRADO")
+        if usuario["perfil"] != "admin" and atual["usuario_responsavel"] not in (None,usuario["id"]):
+            raise AppError("Solicitação atribuída a outro funcionário.",403,"SEM_PERMISSAO")
+        if d.get("status") is not None:
+            responsavel=usuario["id"] if d["status"] == "em_atendimento" else atual["usuario_responsavel"]
+            conn.execute("UPDATE solicitacoes SET status=%s,usuario_responsavel=%s,atualizado_em=NOW() WHERE id=%s",(d["status"],responsavel,sid))
+        if d.get("sob_medida") is not None:
+            conn.execute("UPDATE relatorios SET sob_medida=%s WHERE solicitacao_id=%s",(d["sob_medida"],sid))
+        resultado=_obter(conn,sid)
         conn.commit()
-        return dict(row)
+        return resultado
