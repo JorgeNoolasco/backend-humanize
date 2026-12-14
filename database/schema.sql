@@ -40,6 +40,17 @@ CREATE TABLE IF NOT EXISTS relatorios (
  circulacao TEXT NOT NULL DEFAULT 'Não informado', informacoes_pendentes JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(informacoes_pendentes)='array'),
  sob_medida BOOLEAN NOT NULL DEFAULT FALSE, encaminhar_funcionario BOOLEAN NOT NULL DEFAULT TRUE, criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- A sessão é temporária; contexto é apagado ao encerrar ou expirar.
+CREATE TABLE IF NOT EXISTS chat_sessoes (
+ id UUID PRIMARY KEY, token_hash CHAR(64) NOT NULL,
+ estado TEXT NOT NULL CHECK (estado IN ('iniciada','em_triagem','aguardando_dados','encaminhada','finalizada','expirada')),
+ contexto JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(contexto)='object'),
+ mensagens_cliente SMALLINT NOT NULL DEFAULT 0 CHECK (mensagens_cliente BETWEEN 0 AND 8),
+ ip_hash CHAR(64) NOT NULL, solicitacao_id BIGINT REFERENCES solicitacoes(id) ON DELETE SET NULL,
+ criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(), atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(), expira_em TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_sessoes_expira ON chat_sessoes(expira_em);
+CREATE INDEX IF NOT EXISTS idx_chat_sessoes_ip_estado ON chat_sessoes(ip_hash,estado);
 CREATE INDEX IF NOT EXISTS idx_produtos_categoria ON produtos(categoria_id);
 CREATE INDEX IF NOT EXISTS idx_produtos_ativo ON produtos(ativo);
 CREATE INDEX IF NOT EXISTS idx_produto_aplicacoes_aplicacao ON produto_aplicacoes(aplicacao_id);

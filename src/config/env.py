@@ -16,10 +16,22 @@ class Settings(BaseSettings):
     ai_timeout_seconds: int = 30
     ai_max_tokens: int = 1000
     ai_temperature: float = 0.2
+    ai_json_mode: bool = False
+    ai_max_concorrentes: int = Field(default=4, ge=1, le=100)
+    ai_catalogo_max_produtos: int = Field(default=8, ge=1, le=50)
     cors_origins: str = "http://localhost:5500"
     chat_max_mensagens_cliente: int = Field(default=8, ge=1, le=8)
     chat_rate_limit_requests: int = 30
     chat_rate_limit_window_seconds: int = 3600
+    chat_saudacao: str = "Olá! Como posso ajudar com sua necessidade?"
+    chat_sessao_ttl_minutos: int = Field(default=30, ge=1)
+    chat_sessao_max_minutos: int = Field(default=120, ge=1)
+    chat_sessoes_por_ip_hora: int = Field(default=10, ge=1)
+    chat_sessoes_ativas_por_ip: int = Field(default=5, ge=1)
+    chat_mensagens_por_ip_hora: int = Field(default=60, ge=1)
+    chat_retencao_metadados_dias: int = Field(default=7, ge=1)
+    solicitacoes_por_ip_hora: int = Field(default=10, ge=1)
+    run_live_ai_tests: bool = False
     login_max_tentativas: int = 5
     login_janela_minutos: int = 15
     whatsapp_number: str = ""

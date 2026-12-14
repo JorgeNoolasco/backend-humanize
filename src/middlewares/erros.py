@@ -27,7 +27,7 @@ def registrar_erros(app):
 
     @app.exception_handler(HTTPException)
     async def http_error(request, exc):
-        codigo = {401: "NAO_AUTENTICADO", 403: "SEM_PERMISSAO", 404: "NAO_ENCONTRADO", 405: "METODO_NAO_PERMITIDO", 429: "LIMITE_ATINGIDO"}.get(exc.status_code, "VALIDACAO")
+        codigo = {401: "NAO_AUTENTICADO", 403: "SEM_PERMISSAO", 404: "NAO_ENCONTRADO", 405: "METODO_NAO_PERMITIDO", 409: "ESTADO_INVALIDO", 410: "SESSAO_EXPIRADA", 429: "LIMITE_ATINGIDO"}.get(exc.status_code, "VALIDACAO")
         return resposta(exc.status_code, codigo, "Requisição não pôde ser atendida.")
 
     @app.exception_handler(Exception)

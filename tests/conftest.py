@@ -26,7 +26,7 @@ def banco_teste(monkeypatch):
         if atual != nome or "test" not in atual.lower():
             pytest.fail("Conexão aponta para banco diferente ou sem test no nome")
         conn.execute(Path("database/schema.sql").read_text(encoding="utf-8"), prepare=False)
-        conn.execute("TRUNCATE usuarios,aplicacoes,categorias,produtos,produto_aplicacoes,solicitacoes,solicitacao_produto,relatorios RESTART IDENTITY CASCADE")
+        conn.execute("TRUNCATE usuarios,aplicacoes,categorias,produtos,produto_aplicacoes,solicitacoes,solicitacao_produto,relatorios,chat_sessoes RESTART IDENTITY CASCADE")
         conn.execute(Path("database/seed.sql").read_text(encoding="utf-8"), prepare=False)
         conn.commit()
     import src.config.db as db

@@ -40,4 +40,15 @@ CREATE INDEX IF NOT EXISTS idx_produto_aplicacoes_aplicacao ON produto_aplicacoe
 CREATE INDEX IF NOT EXISTS idx_solicitacoes_status_data ON solicitacoes(status,criado_em DESC);
 CREATE INDEX IF NOT EXISTS idx_solicitacoes_responsavel ON solicitacoes(usuario_responsavel);
 CREATE INDEX IF NOT EXISTS idx_relatorios_sob_medida ON relatorios(sob_medida) WHERE sob_medida;
+-- Sessões guardam somente contexto temporário, a remover ao terminar ou expirar.
+CREATE TABLE chat_sessoes (
+ id UUID PRIMARY KEY, token_hash CHAR(64) NOT NULL,
+ estado TEXT NOT NULL CHECK (estado IN ('iniciada','em_triagem','aguardando_dados','encaminhada','finalizada','expirada')),
+ contexto JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(contexto)='object'),
+ mensagens_cliente SMALLINT NOT NULL DEFAULT 0 CHECK (mensagens_cliente BETWEEN 0 AND 8),
+ ip_hash CHAR(64) NOT NULL, solicitacao_id BIGINT REFERENCES solicitacoes(id) ON DELETE SET NULL,
+ criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(), atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(), expira_em TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX idx_chat_sessoes_expira ON chat_sessoes(expira_em);
+CREATE INDEX idx_chat_sessoes_ip_estado ON chat_sessoes(ip_hash,estado);
 COMMIT;
