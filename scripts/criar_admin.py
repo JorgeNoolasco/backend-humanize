@@ -1,13 +1,18 @@
+# Cria manualmente um administrador, sem senha padrão no repositório.
+
 import getpass
 from src.config.db import get_db
 from src.utils.security import gerar_hash_senha
 
+# Lê os dados localmente, exige senha longa e grava o hash do administrador.
 def main():
+    # getpass oculta a digitação; a senha não é impressa no terminal.
     nome = input("Nome do administrador: ").strip()
     email = input("E-mail do administrador: ").strip().lower()
     senha = getpass.getpass("Senha (mínimo 12 caracteres): ")
     if len(senha) < 12:
         raise SystemExit("A senha precisa ter pelo menos 12 caracteres.")
+    # Executa INSERT parametrizado e persiste somente o hash gerado da senha.
     with get_db() as conn:
         conn.execute(
             "INSERT INTO usuarios (nome,email,senha_hash,perfil) VALUES (%s,%s,%s,'admin')",
@@ -16,5 +21,6 @@ def main():
         conn.commit()
     print("Administrador criado com sucesso.")
 
+# A função só é executada automaticamente quando este módulo é iniciado como script.
 if __name__ == "__main__":
     main()
