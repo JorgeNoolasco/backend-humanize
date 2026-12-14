@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 from src.app import app
-from src.controllers import chat_controller
+from src.services import ia_service
 from src.middlewares.limite_chat import _historico
 from src.utils.security import gerar_hash_senha
 
@@ -8,7 +8,7 @@ from src.utils.security import gerar_hash_senha
 def test_fluxo_com_banco(banco_teste, monkeypatch):
     with banco_teste.connection() as conn:
         conn.execute("INSERT INTO usuarios(nome,email,senha_hash,perfil) VALUES(%s,%s,%s,'admin')", ("Admin Demo", "admin@example.com", gerar_hash_senha("senha-ficticia-123")))
-    monkeypatch.setattr(chat_controller, "consultar_ia", lambda _: '{"tipo":"relatorio","mensagem":"Entendi.","relatorio":{"tipo_solicitacao":"drenagem"}}')
+    monkeypatch.setattr(ia_service, "consultar_ia", lambda _: '{"mensagem":"Entendi.","dados":{"finalidade":"drenagem"},"triagem_concluida":true}')
     _historico.clear()
     c = TestClient(app)
     catalogo = c.get("/api/produtos")

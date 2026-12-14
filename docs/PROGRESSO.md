@@ -4,7 +4,7 @@
 - [x] Catálogo e autenticação herdados da v0.1; revalidar conforme a v2.
 - [x] Solicitações e relatório em formato v2; entrada pública aceita v0.1.
 - [x] Sessões: token, status, expiração, limpeza e reserva de turno com teste de concorrência.
-- [ ] Motor conversacional com guardas implementado; revisar adversários e adaptação legada.
+- [ ] Motor conversacional e adaptador legado implementados; ampliar testes adversariais e revisão de segurança.
 - [x] Finalização transacional, descarte e eliminação do contexto.
 - [ ] Documentação, segurança e testes finais.
 
