@@ -5,6 +5,33 @@ from src.config.db import pool
 from src.config.env import settings
 from src.routes.index import api_router
 from src.middlewares.erros import registrar_erros
+from fastapi.responses import JSONResponse
+
+
+class LimiteCorpo:
+    def __init__(self, app, limite=65536):
+        self.app, self.limite = app, limite
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        partes, tamanho = [], 0
+        while True:
+            mensagem = await receive()
+            if mensagem["type"] != "http.request":
+                return
+            tamanho += len(mensagem.get("body", b""))
+            if tamanho > self.limite:
+                resposta = JSONResponse(status_code=413, content={"erro":{"codigo":"VALIDACAO","mensagem":"Corpo da requisição muito grande."}})
+                return await resposta(scope, receive, send)
+            partes.append(mensagem)
+            if not mensagem.get("more_body", False):
+                break
+        async def replay():
+            if partes:
+                return partes.pop(0)
+            return await receive()
+        await self.app(scope, replay, send)
 
 
 @asynccontextmanager
@@ -19,6 +46,7 @@ async def lifespan(app):
 app = FastAPI(title="EcoCaixas API", version="0.1.0", lifespan=lifespan,
               docs_url="/docs" if settings.enable_docs else None,
               openapi_url="/openapi.json" if settings.enable_docs else None)
+app.add_middleware(LimiteCorpo)
 app.add_middleware(CORSMiddleware, allow_origins=settings.origens_cors, allow_credentials=True,
                    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
                    allow_headers=["Authorization", "Content-Type"])
