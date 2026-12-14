@@ -1,9 +1,8 @@
-from src.repositories import solicitacoes_repository as repo
-from src.utils.app_error import AppError
+"""Encaminha dados validados ao serviço de solicitações."""
+from src.services import solicitacoes_service as service
 
-def criar(payload): return repo.criar(payload.model_dump())
-def listar(): return repo.listar()
-def obter(solicitacao_id):
-    item = repo.obter(solicitacao_id)
-    if not item: raise AppError("Solicitação não encontrada.", 404, "NAO_ENCONTRADA")
-    return item
+
+def criar(d): return service.criar(d)
+def listar(*args): return service.listar(*args)
+def obter(sid): return service.obter(sid)
+def atualizar(sid, dados, usuario): return service.atualizar(sid, dados, usuario)

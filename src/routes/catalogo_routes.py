@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends
-from src.repositories import catalogo_repository as repo
+from src.controllers import catalogo_controller as repo
 from src.utils.app_error import AppError
 from src.middlewares.autenticar import usuario_atual_opcional
 

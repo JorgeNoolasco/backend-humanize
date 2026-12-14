@@ -1,10 +1,8 @@
-from src.repositories import catalogo_repository as repo
-from src.utils.app_error import AppError
+"""Encaminha as consultas do catálogo ao serviço."""
+from src.services import catalogo_service as service
 
-def aplicacoes(): return repo.listar_aplicacoes()
-def categorias(): return repo.listar_categorias()
-def produtos(categoria_id=None, aplicacao_id=None, busca=None):
-    return repo.listar_produtos(categoria_id, aplicacao_id, busca)
-def comparar(ids):
-    if len(set(ids)) != len(ids): raise AppError("IDs duplicados.", 422, "IDS_DUPLICADOS")
-    return repo.buscar_por_ids(ids)
+
+def listar_aplicacoes(): return service.listar_aplicacoes()
+def listar_categorias(): return service.listar_categorias()
+def listar_produtos(*args, **kwargs): return service.listar_produtos(*args, **kwargs)
+def buscar_por_ids(ids): return service.buscar_por_ids(ids)

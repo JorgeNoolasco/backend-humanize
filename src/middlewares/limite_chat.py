@@ -4,6 +4,8 @@ from fastapi import Request
 from src.config.env import settings
 from src.utils.app_error import AppError
 from threading import Lock
+import hashlib
+import hmac
 
 # Limite em memória: adequado apenas para MVP em uma instância.
 # Para produção/múltiplas instâncias, migrar para Redis.
@@ -20,9 +22,10 @@ def limitar_solicitacao(request: Request):
 
 def _limitar(request, escopo, limite, janela):
     ip = request.client.host if request.client else "desconhecido"
+    ip_hash = hmac.new(settings.jwt_secret.encode(), ip.encode(), hashlib.sha256).hexdigest()
     agora = time()
     with _lock:
-        fila = _historico[(escopo, ip)]
+        fila = _historico[(escopo, ip_hash)]
         while fila and agora - fila[0] > janela:
             fila.popleft()
         if len(fila) >= limite:

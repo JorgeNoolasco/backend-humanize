@@ -169,3 +169,46 @@ def test_limite_sessoes_ativas(banco_teste, monkeypatch):
     c = TestClient(app)
     abrir(c)
     assert c.post('/api/chat/sessoes').status_code == 429
+
+
+def test_oito_mensagens_limpeza_e_estado_terminal(banco_teste, monkeypatch):
+    from src.repositories.sessoes_repository import limpar
+    provedor(monkeypatch)
+    c = TestClient(app)
+    s = abrir(c)
+    h = {'X-Sessao-Token':s['token']}
+    caminho = f"/api/chat/sessoes/{s['sessao_id']}"
+    for i in range(8):
+        r = c.post(caminho+'/mensagens',headers=h,json={'conteudo':f'Drenagem medida {i+1} cm'})
+        assert r.status_code == 200
+    assert r.json()['estado'] == 'aguardando_dados'
+    assert c.post(caminho+'/mensagens',headers=h,json={'conteudo':'Outra mensagem'}).status_code == 429
+    assert c.post(caminho+'/finalizar',headers=h,json={'descartar':True}).status_code == 200
+    assert c.post(caminho+'/mensagens',headers=h,json={'conteudo':'Outra mensagem'}).status_code == 409
+    with banco_teste.connection() as conn:
+        conn.execute("UPDATE chat_sessoes SET atualizado_em=NOW()-INTERVAL '8 days' WHERE id=%s",(s['sessao_id'],))
+        limpar(conn, 7)
+        assert conn.execute('SELECT count(*) AS n FROM chat_sessoes WHERE id=%s',(s['sessao_id'],)).fetchone()['n'] == 0
+
+
+def test_fluxo_v2_completo(banco_teste, monkeypatch):
+    from src.utils.security import gerar_hash_senha
+    chamadas = provedor(monkeypatch)
+    with banco_teste.connection() as conn:
+        conn.execute("INSERT INTO usuarios(nome,email,senha_hash,perfil) VALUES(%s,%s,%s,'admin')", ('Admin Demo','fluxo@example.com',gerar_hash_senha('senha-ficticia-123')))
+    c = TestClient(app)
+    assert c.get('/api/produtos').status_code == 200
+    s = abrir(c)
+    h = {'X-Sessao-Token':s['token']}
+    base = f"/api/chat/sessoes/{s['sessao_id']}"
+    assert c.post(base+'/mensagens',headers=h,json={'conteudo':'Preciso de drenagem'}).status_code == 200
+    assert c.post(base+'/mensagens',headers=h,json={'conteudo':'A largura é 40 cm'}).status_code == 200
+    final = c.post(base+'/finalizar',headers=h,json={'nome_cliente':'Cliente Demo','telefone':'31900000000','aceite_lgpd':True})
+    assert final.status_code == 201 and len(chamadas) == 2
+    login = c.post('/api/auth/login',json={'email':'fluxo@example.com','senha':'senha-ficticia-123'}).json()
+    staff = {'Authorization':'Bearer '+login['access_token']}
+    assert c.get('/api/solicitacoes',headers=staff).status_code == 200
+    detalhe = c.get(f"/api/solicitacoes/{final.json()['id']}",headers=staff)
+    assert detalhe.json()['relatorio']['medidas_informadas']['largura_cm'] == 40
+    assert detalhe.json()['link_whatsapp'].startswith('https://wa.me/5531900000000')
+    assert c.patch(f"/api/solicitacoes/{final.json()['id']}",headers=staff,json={'status':'em_atendimento'}).status_code == 200

@@ -2,6 +2,23 @@
 from src.config.env import settings
 from src.services import chat_service, relatorio_service
 from src.utils.app_error import AppError
+from src.services import sessao_service
+
+
+def criar_sessao(ip):
+    return sessao_service.criar(ip)
+
+
+def status_sessao(identificador, token):
+    return sessao_service.status(identificador, token)
+
+
+def mensagem_sessao(identificador, token, conteudo):
+    return sessao_service.enviar_mensagem(identificador, token, conteudo)
+
+
+def finalizar_sessao(identificador, token, dados):
+    return sessao_service.finalizar(identificador, token, dados)
 
 
 def conversar(payload):

@@ -1,10 +1,12 @@
-# EcoCaixas — backend
+# EcoCaixas — backend v0.2
 
-API de triagem com FastAPI, PostgreSQL e Python 3.11+. O catálogo fornecido é fictício e está identificado como `[DEMO]`. A conversa não é persistida; a aplicação registra apenas o relatório e os dados de contato informados após o aceite.
+API FastAPI/PostgreSQL para catálogo, triagem por IA, solicitação e atendimento humano. O seed contém somente produtos `[DEMO]`; não representa o catálogo da empresa. A conversa fica em uma sessão temporária e é apagada ao finalizar, descartar ou expirar.
 
-## Execução no Windows / PowerShell
+**Antes de usar dados reais:** o filtro de contato no texto livre é parcial. Não há garantia de que todo nome, telefone ou outro dado pessoal seja detectado antes do envio ao provedor. As guardas e o prompt também não garantem ausência de alucinações ou prompt injection. Consulte [segurança](docs/SEGURANCA.md).
 
-1. Na raiz do repositório, crie e ative o ambiente:
+## Instalação no Windows / PowerShell
+
+1. Na raiz do backend, crie e ative o ambiente Python 3.11+:
 
 ```powershell
 python -m venv .venv
@@ -17,13 +19,13 @@ python -m venv .venv
 python -m pip install -r requirements-dev.txt
 ```
 
-3. Instale o PostgreSQL e inicie seu serviço. Ajuste o PATH para a versão instalada, por exemplo:
+3. Instale o PostgreSQL e inicie o serviço. Ajuste o PATH para a versão instalada:
 
 ```powershell
 $env:Path += ";C:\Program Files\PostgreSQL\17\bin"
 ```
 
-4. Crie o banco de desenvolvimento e um banco separado para testes. Defina a senha do usuário PostgreSQL para a sessão, sem gravá-la em arquivos versionados:
+4. Crie bancos separados para a aplicação e os testes. A senha fica apenas na sessão:
 
 ```powershell
 $pgSenha = Read-Host 'Senha PostgreSQL' -AsSecureString
@@ -32,81 +34,94 @@ createdb -U postgres ecocaixas
 createdb -U postgres ecocaixas_test
 ```
 
-5. Prepare o banco de desenvolvimento:
+5. Prepare o banco vazio:
 
 ```powershell
 psql -U postgres -d ecocaixas -v ON_ERROR_STOP=1 -f database/schema.sql
 psql -U postgres -d ecocaixas -v ON_ERROR_STOP=1 -f database/seed.sql
 ```
 
-6. Copie o modelo e edite `.env` com suas configurações. A senha deve ser codificada para uso em URL quando contiver caracteres especiais. Gere um segredo diferente por ambiente:
+A migration `database/migrations/001_alinhar_contrato.sql` é **destrutiva e apenas para desenvolvimento**: descarta solicitações, relatórios e conversas do esquema original. Não use com dados reais.
+
+6. Copie e preencha a configuração. Senhas com caracteres especiais precisam de codificação de URL em `DATABASE_URL`. Gere um segredo único por ambiente:
 
 ```powershell
 Copy-Item .env.example .env
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Defina `DATABASE_URL`, `TEST_DATABASE_URL` e `JWT_SECRET`; configure o provedor de IA quando disponível. O nome do banco de `TEST_DATABASE_URL` deve conter `test`. Não use um banco com dados reais: os testes de integração apagam todas as tabelas de dados da aplicação.
+Preencha `DATABASE_URL`, `TEST_DATABASE_URL`, `JWT_SECRET`, `AI_API_URL`, `AI_MODEL` e `AI_API_KEY`. Escolha o modelo e confirme sua disponibilidade no provedor. Para exemplos de endpoints compatíveis, consulte [Gemini](https://ai.google.dev/gemini-api/docs/openai) e [Groq](https://console.groq.com/docs/api-reference). Sem configuração de IA, o chat encaminha para atendimento humano.
 
-7. Crie o primeiro administrador:
+7. Crie o primeiro administrador, com senha digitada sem eco:
 
 ```powershell
 python -m scripts.criar_admin
 ```
 
-8. Inicie a API:
+8. Inicie o servidor:
 
 ```powershell
 uvicorn src.app:app --reload
 ```
 
-9. Abra http://localhost:8000/docs. O endpoint `/health` informa apenas a disponibilidade do processo, não a saúde do banco.
+9. Abra http://localhost:8000/docs. `/health` verifica o processo HTTP, não a saúde do banco.
 
-10. Rode os testes:
+10. Execute os testes:
 
 ```powershell
 python -m pytest -q --cov=src --cov-report=term
 ```
 
-Sem `TEST_DATABASE_URL` os testes de integração são marcados como ignorados. Retire `PGPASSWORD` da sessão ao terminar: `Remove-Item Env:PGPASSWORD`.
+`TEST_DATABASE_URL` deve apontar para um banco isolado cujo nome contenha `test`: os testes removem e recriam tabelas nele. Sem essa variável, testes de banco são ignorados. Ao terminar a configuração, remova a senha da sessão: `Remove-Item Env:PGPASSWORD`.
+
+11. Exemplo de fluxo (com provedor configurado ou fallback):
+
+```powershell
+$api = 'http://localhost:8000/api'
+$sessao = Invoke-RestMethod -Method Post "$api/chat/sessoes"
+$cabecalho = @{ 'X-Sessao-Token' = $sessao.token }
+$mensagem = @{ conteudo = 'Preciso de uma caixa para drenagem' } | ConvertTo-Json
+Invoke-RestMethod -Method Post "$api/chat/sessoes/$($sessao.sessao_id)/mensagens" -Headers $cabecalho -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($mensagem))
+$fim = @{ nome_cliente='Cliente de demonstração'; telefone='31900000000'; aceite_lgpd=$true } | ConvertTo-Json
+$pedido = Invoke-RestMethod -Method Post "$api/chat/sessoes/$($sessao.sessao_id)/finalizar" -Headers $cabecalho -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($fim))
+$emailAdmin = Read-Host 'E-mail do administrador'
+$senhaAdmin = Read-Host 'Senha do administrador' -AsSecureString
+$login = @{ email=$emailAdmin; senha=[System.Net.NetworkCredential]::new('', $senhaAdmin).Password } | ConvertTo-Json
+$usuario = Invoke-RestMethod -Method Post "$api/auth/login" -ContentType 'application/json' -Body $login
+Invoke-RestMethod "$api/solicitacoes/$($pedido.id)/relatorio" -Headers @{ Authorization="Bearer $($usuario.access_token)" }
+```
 
 ## Rotas
 
-Todas as rotas abaixo têm prefixo `/api`. As rotas protegidas usam `Authorization: Bearer <token>`.
+Prefixo `/api`. O contrato completo e exemplos estão em [CONTRATO_V0_2.md](docs/CONTRATO_V0_2.md).
 
 | Rotas | Acesso |
 |---|---|
-| GET `/aplicacoes`, `/categorias`, `/produtos`, `/produtos/{id}`, `/produtos/comparar?ids=1,2` | público |
-| POST `/chat`, `/solicitacoes`, `/auth/login` | público |
-| POST `/auth/logout`, GET `/auth/me` | autenticado |
-| GET `/solicitacoes`, `/solicitacoes/{id}`, `/solicitacoes/{id}/relatorio`, `/solicitacoes/{id}/whatsapp`; PATCH `/solicitacoes/{id}` | funcionário ou admin |
-| POST `/produtos`, PUT/DELETE `/produtos/{id}`, PATCH `/produtos/{id}/status` | admin |
-| POST `/categorias`, PUT `/categorias/{id}` | admin |
-| GET/POST `/usuarios`, PATCH `/usuarios/{id}` | admin |
+| GET `/aplicacoes`, `/categorias`, `/produtos`, `/produtos/{id}`, `/produtos/comparar` | público |
+| POST `/chat/sessoes` | público; devolve token da sessão uma única vez |
+| POST `/chat/sessoes/{id}/mensagens`, GET `/chat/sessoes/{id}/status`, POST `/chat/sessoes/{id}/finalizar` | `X-Sessao-Token` |
+| POST `/chat`, `/solicitacoes`, `/auth/login` | público; os dois primeiros mantêm compatibilidade v0.1 |
+| GET `/auth/me`, POST `/auth/logout` | JWT Bearer |
+| GET `/solicitacoes`, `/solicitacoes/{id}`, `/solicitacoes/{id}/relatorio`, `/solicitacoes/{id}/whatsapp`; PATCH `/solicitacoes/{id}` e `/status` | funcionário ou admin |
+| POST/PUT/DELETE de produtos; POST/PUT de categorias; GET/POST/PATCH de usuários | admin |
 
-Produtos aceitam filtros `aplicacao` (slug), `categoria` (ID) e `busca`; o admin pode usar `incluir_inativos=true`. Solicitações aceitam `status`, `sob_medida`, `tipo_solicitacao`, `limite` e `deslocamento`.
+O login retorna token Bearer com prazo de validade; logout não revoga o token. Os limites por IP são em memória e por processo; para múltiplas instâncias é necessária proteção compartilhada na infraestrutura. As sessões ficam no PostgreSQL. O limite de mensagens e a atualização do contexto são serializados por bloqueio da linha durante a chamada à IA, o que pode aumentar espera e uso de conexões.
 
-## Configuração
+## Sessões, configuração e operação
 
-| Variáveis | Finalidade |
-|---|---|
-| `APP_ENV`, `DEBUG`, `PORT`, `ENABLE_DOCS` | ambiente, depuração, porta do `src.server` e Swagger |
-| `DATABASE_URL`, `TEST_DATABASE_URL` | conexão principal e banco isolado de teste |
-| `JWT_SECRET`, `JWT_ALGORITHM`, `JWT_EXPIRATION_MINUTES` | segredo de pelo menos 32 caracteres, HS256 e validade |
-| `AI_API_URL`, `AI_API_KEY`, `AI_MODEL` | endpoint completo Chat Completions, chave e modelo |
-| `AI_TIMEOUT_SECONDS`, `AI_MAX_TOKENS`, `AI_TEMPERATURE` | limites da chamada de IA |
-| `CHAT_MAX_MENSAGENS_CLIENTE`, `CHAT_RATE_LIMIT_REQUESTS`, `CHAT_RATE_LIMIT_WINDOW_SECONDS` | limite contratual de oito mensagens e antiabuso por IP |
-| `LOGIN_MAX_TENTATIVAS`, `LOGIN_JANELA_MINUTOS` | limite de falhas por IP e e-mail |
-| `WHATSAPP_DEFAULT_COUNTRY_CODE`, `WHATSAPP_NUMBER` | prefixo do cliente; número da empresa é opcional e não usado no link |
-| `CORS_ORIGINS` | origens autorizadas, separadas por vírgulas, sem `*` |
+As variáveis estão documentadas em `.env.example`: conexão e segredo JWT; endpoint, modelo, chave, tempo e concorrência de IA; saudação, expiração, retenção e limites de sessão; login, solicitações, CORS, WhatsApp e Swagger. Não coloque segredos no Git.
 
-Limites por IP são em memória e independentes em cada processo; em produção exigem armazenamento compartilhado como Redis. Não confie em `X-Forwarded-For` sem configurar e validar um proxy confiável. O front deve renderizar texto como texto (`textContent`), não como HTML. A detecção de contatos digitados antecipadamente é parcial: não garante remoção de todos os nomes ou telefones enviados durante a conversa; consulte `docs/SEGURANCA.md` antes de usar um provedor externo com dados reais.
+O backend limpa sessões vencidas ao criar uma nova. Agende também `python -m scripts.limpar_sessoes` pelo Agendador de Tarefas do Windows, usando o Python da `.venv` e a raiz do backend como diretório de início. Backups e WAL podem manter cópias históricas, portanto a retenção deve abranger também esses artefatos.
+
+Em produção, crie um usuário PostgreSQL exclusivo para a API: conceda `CONNECT` ao banco, `USAGE` no schema, `SELECT/INSERT/UPDATE/DELETE` nas tabelas necessárias e `USAGE/SELECT` nas sequências; não conceda `CREATE` ou outros privilégios DDL. A execução de schema/migration deve usar uma identidade separada. Revise as permissões exatas conforme o deploy.
+
+O front-end deve renderizar o texto com `textContent`, nunca interpretar a resposta como HTML. O token da sessão é uma credencial: mantenha-o fora de URLs e logs. `/chat` legado continua stateless e retorna o formato v0.1; o relatório consultado pelo funcionário passou a v0.2.
 
 ## Problemas comuns
 
-- `JWT_SECRET` inválido: gere um segredo aleatório de pelo menos 32 caracteres e preencha o `.env`.
-- Falha de conexão: confira serviço, porta, usuário, senha, nome do banco e `DATABASE_URL`.
+- `JWT_SECRET` inválido: gere um segredo aleatório com pelo menos 32 caracteres.
+- Erro ao conectar ao banco: confira serviço, porta, usuário, senha e URL.
 - `psql` não encontrado: ajuste o PATH conforme a etapa 3.
-- Falha de ativação no PowerShell: confira a política de execução da sessão com `Get-ExecutionPolicy`.
-- `encaminhar` no chat: configure o provedor ou confira sua disponibilidade; após duas falhas a API encaminha ao funcionário.
-- Migração: `database/migrations/001_alinhar_contrato.sql` apaga solicitações, relatórios e conversas antigas e é destinada somente a desenvolvimento. Para dados reais, faça backup e planeje migração específica.
+- Chat retorna `origem: sistema`: provedor indisponível, não configurado ou resposta recusada pelas guardas. A finalização continua disponível.
+- Sessão 404: confira ID e `X-Sessao-Token`; sessão vencida retorna 410.
+- A lista de testes mostra `skipped`: configure um banco de teste isolado na variável indicada acima.

@@ -21,8 +21,8 @@ def salvar_produto(d, pid=None):
                 conn.execute("INSERT INTO produto_aplicacoes(produto_id,aplicacao_id) VALUES(%s,%s)",(pid,aplicacao))
             conn.commit()
         from src.repositories.catalogo_repository import listar_produtos
-        from src.routes.catalogo_routes import detalhe
-        return detalhe(next(p for p in listar_produtos(incluir_inativos=True) if p["id"] == pid))
+        produto = next(p for p in listar_produtos(incluir_inativos=True) if p["id"] == pid)
+        return {k:v for k,v in produto.items() if k != 'ativo'}
     except ForeignKeyViolation:
         raise AppError("Categoria ou aplicação inválida.",400,"VALIDACAO")
 
@@ -60,3 +60,24 @@ def criar_usuario(d):
             return row
     except UniqueViolation:
         raise AppError("E-mail já cadastrado.",400,"VALIDACAO")
+
+
+def listar_usuarios():
+    with get_db() as conn:
+        return conn.execute("SELECT id,nome,email,perfil,ativo,criado_em FROM usuarios ORDER BY nome,id").fetchall()
+
+
+def atualizar_usuario(usuario_id, ativo, usuario):
+    if usuario_id == usuario['id'] and not ativo:
+        raise AppError('Não é possível desativar a própria conta.', 400, 'VALIDACAO')
+    with get_db() as conn:
+        conn.execute("SELECT id FROM usuarios WHERE perfil='admin' AND ativo FOR UPDATE").fetchall()
+        alvo = conn.execute('SELECT id,nome,email,perfil,ativo FROM usuarios WHERE id=%s FOR UPDATE',(usuario_id,)).fetchone()
+        if not alvo: raise AppError('Usuário não encontrado.',404,'NAO_ENCONTRADO')
+        if not ativo and alvo['perfil'] == 'admin' and alvo['ativo']:
+            n = conn.execute("SELECT count(*) AS n FROM usuarios WHERE perfil='admin' AND ativo").fetchone()['n']
+            if n <= 1: raise AppError('Não é possível desativar o último administrador.',400,'VALIDACAO')
+        alvo['ativo'] = ativo
+        conn.execute('UPDATE usuarios SET ativo=%s WHERE id=%s',(ativo,usuario_id))
+        conn.commit()
+        return alvo

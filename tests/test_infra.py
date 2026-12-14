@@ -23,3 +23,11 @@ def test_erros_e_headers():
     response = client.post("/api/auth/login", json={})
     assert response.status_code == 400
     assert response.json()["erro"]["codigo"] == "VALIDACAO"
+
+
+def test_hash_recomendado_argon2id():
+    from src.utils.security import gerar_hash_senha, verificar_senha
+    senha = 'somente-um-exemplo-de-teste'
+    hash_gerado = gerar_hash_senha(senha)
+    assert hash_gerado.startswith('$argon2id$')
+    assert verificar_senha(senha, hash_gerado)

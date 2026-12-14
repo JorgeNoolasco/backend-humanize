@@ -110,6 +110,8 @@ def finalizar(identificador, token, dados):
     from src.services.relatorio_service import montar_relatorio
     from src.repositories.solicitacoes_repository import criar_na_conexao
     with sessao_bloqueada(identificador, token) as (conn, sessao):
+        if sessao['estado'] == 'iniciada' and not dados.descartar:
+            raise AppError('Envie uma mensagem antes de finalizar.', 400, 'VALIDACAO')
         if sessao['estado'] not in ('em_triagem', 'aguardando_dados'):
             raise AppError('A sessão não pode ser finalizada.', 409, 'ESTADO_INVALIDO')
         if dados.descartar:

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, Query, Request
 from src.validators.solicitacao_validator import SolicitacaoInput, SolicitacaoPatch, Status, Tipo
-from src.repositories import solicitacoes_repository as repo
+from src.controllers import solicitacoes_controller as repo
 from src.middlewares.autenticar import usuario_atual
 from src.middlewares.limite_chat import limitar_solicitacao
 
