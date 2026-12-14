@@ -1,7 +1,31 @@
+# Configuração local, credenciais e chaves privadas.
 .env
+.env.*
+!.env.example
+*.env
+.envrc
+credentials.json
+credentials-*.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+
+# Ambientes virtuais, caches e resultados locais de teste.
 .venv/
+venv/
 __pycache__/
 .pytest_cache/
 htmlcov/
 .coverage
 *.pyc
+
+# Arquivos locais, logs e cópias de banco não pertencem ao repositório.
+*.log
+*.backup
+*.dump
+*.sql.gz
+*.tmp
+.idea/
+.vscode/
