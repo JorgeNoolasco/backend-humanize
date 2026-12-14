@@ -1,0 +1,79 @@
+"""Credenciais, expiração e limites das sessões do chatbot."""
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import hashlib
+import hmac
+import secrets
+from uuid import UUID, uuid4
+from src.config.db import get_db
+from src.config.env import settings
+from src.repositories import sessoes_repository as repo
+from src.utils.app_error import AppError
+
+ATIVOS = ('iniciada', 'em_triagem', 'aguardando_dados')
+
+
+def hash_ip(ip):
+    # HMAC impede correlacionar diretamente o IP a partir de um hash sem chave.
+    return hmac.new(settings.jwt_secret.encode(), ip.encode(), hashlib.sha256).hexdigest()
+
+
+def hash_token(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def iso(data):
+    return data.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z')
+
+
+def criar(ip):
+    ip_hash = hash_ip(ip)
+    token = secrets.token_urlsafe(32)
+    identificador = uuid4()
+    with get_db() as conn:
+        repo.limpar(conn, settings.chat_retencao_metadados_dias)
+        # Serializa o teste de limites e a criação de sessões para o mesmo IP.
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (ip_hash,))
+        contagens = conn.execute("""SELECT COUNT(*) FILTER (WHERE criado_em > NOW()-INTERVAL '1 hour') AS recentes,
+            COUNT(*) FILTER (WHERE estado IN ('iniciada','em_triagem','aguardando_dados')) AS ativas
+            FROM chat_sessoes WHERE ip_hash=%s""", (ip_hash,)).fetchone()
+        if contagens['recentes'] >= settings.chat_sessoes_por_ip_hora or contagens['ativas'] >= settings.chat_sessoes_ativas_por_ip:
+            raise AppError('Limite de sessões atingido.', 429, 'LIMITE_ATINGIDO')
+        sessao = repo.criar(conn, identificador, hash_token(token), ip_hash,
+                            min(settings.chat_sessao_ttl_minutos, settings.chat_sessao_max_minutos))
+        conn.commit()
+    return {'sessao_id': str(identificador), 'token': token, 'estado': sessao['estado'],
+            'mensagem': settings.chat_saudacao, 'origem': 'sistema',
+            'mensagens_restantes': settings.chat_max_mensagens_cliente, 'expira_em': iso(sessao['expira_em'])}
+
+
+@contextmanager
+def sessao_bloqueada(identificador, token):
+    """Autentica e bloqueia uma linha; erros de credencial têm a mesma resposta."""
+    try:
+        uid = UUID(str(identificador))
+    except (ValueError, TypeError):
+        uid = uuid4()
+    with get_db() as conn:
+        sessao = repo.obter_bloqueada(conn, uid)
+        recebido = hash_token(token or '')
+        esperado = sessao['token_hash'] if sessao else '0' * 64
+        if not hmac.compare_digest(recebido, esperado) or not sessao:
+            raise AppError('Sessão não encontrada.', 404, 'NAO_ENCONTRADO')
+        if sessao['estado'] in ATIVOS and sessao['expira_em'] <= datetime.now(timezone.utc):
+            conn.execute("UPDATE chat_sessoes SET estado='expirada',contexto='{}'::jsonb,atualizado_em=NOW() WHERE id=%s", (uid,))
+            conn.commit()
+            raise AppError('Sessão expirada.', 410, 'SESSAO_EXPIRADA')
+        if sessao['estado'] == 'expirada':
+            raise AppError('Sessão expirada.', 410, 'SESSAO_EXPIRADA')
+        yield conn, sessao
+
+
+def status(identificador, token):
+    with sessao_bloqueada(identificador, token) as (conn, sessao):
+        estado = sessao['estado']
+        return {'sessao_id': str(sessao['id']), 'estado': estado,
+                'mensagens_restantes': max(0, settings.chat_max_mensagens_cliente - sessao['mensagens_cliente']),
+                'acao': 'solicitar_contato' if estado == 'aguardando_dados' else 'continuar',
+                'expira_em': iso(sessao['expira_em']),
+                'informacoes_coletadas': sessao['contexto'].get('dados', {})}
