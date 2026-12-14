@@ -72,11 +72,13 @@ def sessao_bloqueada(identificador, token):
 def status(identificador, token):
     with sessao_bloqueada(identificador, token) as (conn, sessao):
         estado = sessao['estado']
+        dados = dict(sessao['contexto'].get('dados', {}))
+        dados['medidas_informadas'] = {k:dados.pop(k, None) for k in ('largura_cm','comprimento_cm','altura_cm')}
         return {'sessao_id': str(sessao['id']), 'estado': estado,
                 'mensagens_restantes': max(0, settings.chat_max_mensagens_cliente - sessao['mensagens_cliente']),
                 'acao': 'solicitar_contato' if estado == 'aguardando_dados' else 'continuar',
                 'expira_em': iso(sessao['expira_em']),
-                'informacoes_coletadas': sessao['contexto'].get('dados', {})}
+                'informacoes_coletadas': dados}
 
 
 def enviar_mensagem(identificador, token, conteudo):

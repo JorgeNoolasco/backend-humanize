@@ -6,6 +6,10 @@ from src.config.env import settings
 from src.routes.index import api_router
 from src.middlewares.erros import registrar_erros
 from fastapi.responses import JSONResponse
+import logging
+
+# O formato padrão de acesso do Uvicorn inclui IP; desative-o para não registrá-lo.
+logging.getLogger('uvicorn.access').disabled = True
 
 
 class LimiteCorpo:
