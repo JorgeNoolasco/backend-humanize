@@ -1,13 +1,16 @@
--- Somente dados fictícios para desenvolvimento.
-INSERT INTO aplicacoes(nome,descricao) VALUES
-('Drenagem','Aplicação demonstrativa'),('Instalação hidráulica','Aplicação demonstrativa'),('Obras','Aplicação demonstrativa')
-ON CONFLICT(nome) DO NOTHING;
-INSERT INTO categorias(nome,descricao) VALUES
-('Caixas','Caixas pré-moldadas'),('Canaletas','Canaletas pré-moldadas'),('Acessórios','Acessórios')
-ON CONFLICT(nome) DO NOTHING;
-INSERT INTO produtos(categoria_id,nome,descricao,especificacoes)
-SELECT id,'Produto demonstrativo - Caixa de passagem',
-'Produto fictício para testar o catálogo. Confirmar especificações com a empresa.',
-'{"demonstracao":true}'::jsonb FROM categorias WHERE nome='Caixas'
-AND NOT EXISTS(SELECT 1 FROM produtos WHERE nome='Produto demonstrativo - Caixa de passagem');
--- Crie o administrador com senha definida localmente usando o procedimento do README.
+INSERT INTO aplicacoes(nome,slug,descricao) VALUES
+('Ventilação e acabamento','ventilacao_acabamento','Aplicação do catálogo'),
+('Drenagem','drenagem','Aplicação do catálogo'),
+('Esgoto','esgoto','Aplicação do catálogo'),
+('Instalações elétricas','eletrica','Aplicação do catálogo')
+ON CONFLICT (slug) DO NOTHING;
+INSERT INTO categorias(nome,descricao) VALUES ('Demonstração','DADOS DE DEMONSTRAÇÃO: categoria fictícia')
+ON CONFLICT (nome) DO NOTHING;
+INSERT INTO produtos(categoria_id,nome,descricao,medidas,caracteristicas)
+SELECT c.id, d.nome, 'DADOS DE DEMONSTRAÇÃO: produto fictício, não representa o catálogo real.', 'Não informado', '[]'::jsonb
+FROM categorias c CROSS JOIN (VALUES ('[DEMO] Produto A'),('[DEMO] Produto B'),('[DEMO] Produto C')) d(nome)
+WHERE c.nome='Demonstração' AND NOT EXISTS (SELECT 1 FROM produtos p WHERE p.nome=d.nome);
+INSERT INTO produto_aplicacoes(produto_id,aplicacao_id)
+SELECT p.id,a.id FROM produtos p JOIN aplicacoes a ON (p.nome,a.slug) IN
+(('[DEMO] Produto A','drenagem'),('[DEMO] Produto B','esgoto'),('[DEMO] Produto C','eletrica'))
+ON CONFLICT DO NOTHING;

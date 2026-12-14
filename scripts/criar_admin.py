@@ -1,5 +1,6 @@
 import getpass
-from src.config.db import get_db
+from src.config.db import get_db, pool
+from psycopg.errors import UniqueViolation
 from src.utils.security import gerar_hash_senha
 
 def main():
@@ -8,12 +9,18 @@ def main():
     senha = getpass.getpass("Senha (mínimo 12 caracteres): ")
     if len(senha) < 12:
         raise SystemExit("A senha precisa ter pelo menos 12 caracteres.")
-    with get_db() as conn:
-        conn.execute(
-            "INSERT INTO usuarios (nome,email,senha_hash,perfil) VALUES (%s,%s,%s,'admin')",
-            (nome, email, gerar_hash_senha(senha))
-        )
-        conn.commit()
+    pool.open()
+    try:
+        with get_db() as conn:
+            conn.execute(
+                "INSERT INTO usuarios (nome,email,senha_hash,perfil) VALUES (%s,%s,%s,'admin')",
+                (nome, email, gerar_hash_senha(senha))
+            )
+            conn.commit()
+    except UniqueViolation:
+        raise SystemExit("Já existe um usuário com esse e-mail.")
+    finally:
+        pool.close()
     print("Administrador criado com sucesso.")
 
 if __name__ == "__main__":
