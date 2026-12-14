@@ -1,32 +1,48 @@
 from src.config.db import get_db
 
+
 def _buscar(sql, params=()):
     with get_db() as conn:
-        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+        return conn.execute(sql, params).fetchall()
+
 
 def listar_aplicacoes():
-    return _buscar("SELECT id, nome, descricao FROM aplicacoes WHERE ativo ORDER BY nome")
+    return _buscar("SELECT id,nome,slug FROM aplicacoes WHERE ativo ORDER BY nome")
+
 
 def listar_categorias():
-    return _buscar("SELECT id, nome, descricao FROM categorias WHERE ativo ORDER BY nome")
+    return _buscar("SELECT id,nome,descricao FROM categorias WHERE ativo ORDER BY nome")
 
-def listar_produtos(categoria_id=None, aplicacao_id=None, busca=None):
-    sql = """SELECT DISTINCT p.id, p.nome, p.descricao, p.imagem_url, p.especificacoes,
-             c.nome AS categoria FROM produtos p
-             LEFT JOIN categorias c ON c.id=p.categoria_id
-             LEFT JOIN produto_aplicacoes pa ON pa.produto_id=p.id WHERE p.ativo"""
-    params = []
-    if categoria_id:
-        sql += " AND p.categoria_id=%s"; params.append(categoria_id)
-    if aplicacao_id:
-        sql += " AND pa.aplicacao_id=%s"; params.append(aplicacao_id)
+
+def listar_produtos(categoria=None, aplicacao=None, busca=None, incluir_inativos=False):
+    sql = """SELECT p.id,p.nome,p.descricao,p.medidas,p.imagem,p.caracteristicas,p.ativo,
+      json_build_object('id',c.id,'nome',c.nome) AS categoria,
+      COALESCE((SELECT json_agg(a.slug ORDER BY a.slug) FROM produto_aplicacoes pa JOIN aplicacoes a ON a.id=pa.aplicacao_id WHERE pa.produto_id=p.id AND a.ativo),'[]'::json) AS aplicacoes
+      FROM produtos p JOIN categorias c ON c.id=p.categoria_id WHERE (%s OR p.ativo)"""
+    params = [incluir_inativos]
+    if categoria is not None:
+        sql += " AND p.categoria_id=%s"
+        params.append(categoria)
+    if aplicacao:
+        sql += " AND EXISTS (SELECT 1 FROM produto_aplicacoes x JOIN aplicacoes a ON a.id=x.aplicacao_id WHERE x.produto_id=p.id AND a.slug=%s AND a.ativo)"
+        params.append(aplicacao)
     if busca:
-        sql += " AND (p.nome ILIKE %s OR p.descricao ILIKE %s)"
-        params.extend([f"%{busca}%", f"%{busca}%"])
-    sql += " ORDER BY p.nome"
-    return _buscar(sql, tuple(params))
+        escaped = busca.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        sql += " AND p.nome ILIKE %s"
+        params.append(f"%{escaped}%")
+    rows = _buscar(sql + " ORDER BY p.nome,p.id", tuple(params))
+    for row in rows:
+        desc = row.get("descricao") or ""
+        short = desc[:140]
+        if len(desc) > 140 and " " in short:
+            short = short.rsplit(" ", 1)[0]
+        row["descricao_curta"] = short
+    return rows
+
 
 def buscar_por_ids(ids):
-    return _buscar("SELECT id,nome,descricao,especificacoes FROM produtos WHERE id=ANY(%s) AND ativo", (ids,))
+    return [p for p in listar_produtos() if p["id"] in ids]
 
-def resumo_catalogo(): return listar_produtos()
+
+def resumo_catalogo():
+    return listar_produtos()

@@ -1,19 +1,44 @@
-from fastapi import APIRouter, Depends
-from src.middlewares.autenticar import usuario_atual
+from fastapi import APIRouter, Depends, Response
+from pydantic import BaseModel, ConfigDict
 from src.middlewares.autorizar import exigir_admin
 from src.validators.admin_validator import ProdutoInput, CategoriaInput, UsuarioInput
-from src.controllers.admin_controller import criar_produto, editar_produto, criar_categoria, criar_usuario
+from src.repositories import admin_repository as repo
 
-router = APIRouter(dependencies=[Depends(usuario_atual), Depends(exigir_admin)])
+router = APIRouter(dependencies=[Depends(exigir_admin)])
 
-@router.post("/produtos")
-def post_produto(payload: ProdutoInput): return criar_produto(payload)
+
+class AtivoInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ativo: bool
+
+
+@router.post("/produtos", status_code=201)
+def post_produto(payload: ProdutoInput): return repo.criar_produto(payload.model_dump())
+
 
 @router.put("/produtos/{produto_id}")
-def put_produto(produto_id: int, payload: ProdutoInput): return editar_produto(produto_id, payload)
+def put_produto(produto_id: int, payload: ProdutoInput): return repo.editar_produto(produto_id, payload.model_dump())
 
-@router.post("/categorias")
-def post_categoria(payload: CategoriaInput): return criar_categoria(payload)
 
-@router.post("/usuarios")
-def post_usuario(payload: UsuarioInput): return criar_usuario(payload)
+@router.delete("/produtos/{produto_id}", status_code=204)
+def delete_produto(produto_id: int):
+    repo.status_produto(produto_id, False)
+    return Response(status_code=204)
+
+
+@router.patch("/produtos/{produto_id}/status", status_code=204)
+def status_produto(produto_id: int, payload: AtivoInput):
+    repo.status_produto(produto_id, payload.ativo)
+    return Response(status_code=204)
+
+
+@router.post("/categorias", status_code=201)
+def post_categoria(payload: CategoriaInput): return repo.criar_categoria(payload.model_dump())
+
+
+@router.put("/categorias/{categoria_id}")
+def put_categoria(categoria_id: int, payload: CategoriaInput): return repo.criar_categoria(payload.model_dump(), categoria_id)
+
+
+@router.post("/usuarios", status_code=201)
+def post_usuario(payload: UsuarioInput): return repo.criar_usuario(payload.model_dump())
