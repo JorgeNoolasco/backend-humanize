@@ -15,7 +15,7 @@ def limite_chat(request: Request):
 
 
 def limitar_solicitacao(request: Request):
-    _limitar(request, "solicitacao", 10, 3600)
+    _limitar(request, "solicitacao", settings.solicitacoes_por_ip_hora, 3600)
 
 
 def _limitar(request, escopo, limite, janela):

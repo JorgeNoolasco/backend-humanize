@@ -3,8 +3,8 @@
 - [x] Base v0.1 e tabela de sessões; configuração inicial da v2.
 - [x] Catálogo e autenticação herdados da v0.1; revalidar conforme a v2.
 - [ ] Atualizar solicitações e relatório para o formato v2.
-- [ ] Sessões: criação, token, status, expiração e limpeza implementados; falta integrar reserva de turno e limites de mensagens.
-- [ ] Motor conversacional, guardas e adaptação legada.
+- [x] Sessões: token, status, expiração, limpeza e reserva de turno com teste de concorrência.
+- [ ] Motor conversacional com guardas implementado; revisar adversários e adaptação legada.
 - [ ] Finalização transacional e eliminação do contexto.
 - [ ] Documentação, segurança e testes finais.
 

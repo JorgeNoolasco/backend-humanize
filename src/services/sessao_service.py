@@ -77,3 +77,28 @@ def status(identificador, token):
                 'acao': 'solicitar_contato' if estado == 'aguardando_dados' else 'continuar',
                 'expira_em': iso(sessao['expira_em']),
                 'informacoes_coletadas': sessao['contexto'].get('dados', {})}
+
+
+def enviar_mensagem(identificador, token, conteudo):
+    from src.services.chat_service import turno
+    with sessao_bloqueada(identificador, token) as (conn, sessao):
+        if sessao['estado'] not in ATIVOS:
+            raise AppError('A sessão não aceita mensagens.', 409, 'ESTADO_INVALIDO')
+        # O bloqueio de linha serializa turnos e impede que duas requisições
+        # consumam a mesma vaga ou sobrescrevam o contexto uma da outra.
+        reservada = repo.reservar(conn, sessao['id'], settings.chat_max_mensagens_cliente,
+                                 settings.chat_sessao_ttl_minutos, settings.chat_sessao_max_minutos)
+        if not reservada:
+            raise AppError('Limite de mensagens atingido.', 429, 'LIMITE_ATINGIDO')
+        contexto = reservada['contexto']
+        contexto.setdefault('mensagens', []).append({'role': 'user', 'content': conteudo})
+        restantes = settings.chat_max_mensagens_cliente - reservada['mensagens_cliente']
+        resposta = turno(contexto, restantes)
+        # Avisos do sistema não são apresentados ao modelo como respostas da IA.
+        if resposta['origem'] == 'ia':
+            contexto['mensagens'].append({'role': 'assistant', 'content': resposta['mensagem']})
+        estado = 'aguardando_dados' if resposta['acao'] == 'solicitar_contato' else 'em_triagem'
+        atualizada = repo.salvar_contexto(conn, sessao['id'], contexto, estado)
+        conn.commit()
+        return {'sessao_id': str(sessao['id']), 'estado': estado, **resposta,
+                'mensagens_restantes': restantes, 'expira_em': iso(atualizada['expira_em'])}

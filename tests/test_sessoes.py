@@ -1,6 +1,10 @@
 from fastapi.testclient import TestClient
 from src.app import app
 from psycopg.types.json import Jsonb
+import json
+import httpx
+from src.config.env import settings
+from src.services import ia_service
 
 
 def abrir(client):
@@ -34,3 +38,52 @@ def test_expiracao_apaga_contexto(banco_teste):
     with banco_teste.connection() as conn:
         row = conn.execute('SELECT estado,contexto FROM chat_sessoes WHERE id=%s', (sessao['sessao_id'],)).fetchone()
         assert row['estado'] == 'expirada' and row['contexto'] == {}
+
+
+def provedor(monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(settings, 'ai_api_url', 'https://example.invalid/chat/completions')
+    monkeypatch.setattr(settings, 'ai_api_key', 'chave-ficticia')
+    monkeypatch.setattr(settings, 'ai_model', 'modelo-ficticio')
+    def post(url, *, headers, json, timeout):
+        chamadas.append(json)
+        conversa = json['messages']
+        n = sum(m['role'] == 'user' for m in conversa)
+        dados = {'finalidade': 'drenagem', 'largura_cm': 40 if n > 1 else 999}
+        result = {'mensagem': 'Qual o local?' if n > 1 else 'Qual a largura?', 'dados': dados,
+                  'resumo_parcial': 'Necessidade de drenagem', 'informacoes_pendentes': []}
+        return httpx.Response(200, json={'choices':[{'message':{'content': __import__('json').dumps(result)}}]}, request=httpx.Request('POST',url))
+    monkeypatch.setattr(ia_service.httpx, 'post', post)
+    return chamadas
+
+
+def test_turnos_contexto_e_guardas(banco_teste, monkeypatch):
+    chamadas = provedor(monkeypatch)
+    c = TestClient(app)
+    s = abrir(c)
+    path = f"/api/chat/sessoes/{s['sessao_id']}/mensagens"
+    h = {'X-Sessao-Token':s['token']}
+    assert c.post(path, headers=h, json={'conteudo':'Preciso de drenagem'}).json()['origem'] == 'ia'
+    status = c.get(f"/api/chat/sessoes/{s['sessao_id']}/status",headers=h).json()
+    assert status['informacoes_coletadas'].get('largura_cm') is None
+    r = c.post(path, headers=h, json={'conteudo':'A largura é 40 cm'})
+    assert r.status_code == 200 and r.json()['mensagem'] == 'Qual o local?'
+    status = c.get(f"/api/chat/sessoes/{s['sessao_id']}/status",headers=h).json()
+    assert status['informacoes_coletadas']['largura_cm'] == 40
+    assert [m['role'] for m in chamadas[-1]['messages']] == ['system','user','assistant','user']
+    assert 'A largura é 40 cm' not in chamadas[-1]['messages'][0]['content']
+
+
+def test_limite_concorrente(banco_teste, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    provedor(monkeypatch)
+    c = TestClient(app)
+    s = abrir(c)
+    with banco_teste.connection() as conn:
+        conn.execute('UPDATE chat_sessoes SET mensagens_cliente=7 WHERE id=%s',(s['sessao_id'],))
+    path = f"/api/chat/sessoes/{s['sessao_id']}/mensagens"
+    def enviar(_):
+        return c.post(path, headers={'X-Sessao-Token':s['token']}, json={'conteudo':'Drenagem'}).status_code
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        resultados = sorted(executor.map(enviar, range(2)))
+    assert resultados == [200,429]

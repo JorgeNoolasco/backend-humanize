@@ -22,6 +22,18 @@ class ChatInput(BaseModel):
     historico: list[HistoricoItem] = Field(min_length=1, max_length=17)
 
 
+class MensagemSessao(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    conteudo: str = Field(min_length=1, max_length=1000)
+
+    @field_validator('conteudo')
+    @classmethod
+    def sem_controles(cls, value):
+        if re.search(r'[\x00-\x1f\x7f]', value):
+            raise ValueError('Conteúdo contém caracteres de controle')
+        return value
+
+
 class Pergunta(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tipo: Literal["pergunta"]
