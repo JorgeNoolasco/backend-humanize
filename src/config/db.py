@@ -10,7 +10,7 @@ from src.config.env import settings
 
 
 @contextmanager
-def get_db(direct=False):
+def get_db(direct=True):
     """Disponibiliza uma conexão PostgreSQL e encerra sua transação ao sair.
 
     Args:
