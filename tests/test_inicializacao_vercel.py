@@ -94,6 +94,7 @@ def test_vercel_aceita_urls_do_neon_com_tls_verificado(tmp_path):
         """
 import main
 from contextlib import nullcontext
+import certifi
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 from src.config.db import get_db
@@ -101,7 +102,7 @@ from src.config.env import settings
 
 pool = conninfo_to_dict(settings.database_url)
 assert pool["sslmode"] == "verify-full"
-assert pool["sslrootcert"] == "system"
+assert pool["sslrootcert"] == certifi.where()
 assert pool["channel_binding"] == "require"
 assert pool["password"] == "a@b"
 direta = conninfo_to_dict(settings.database_url_unpooled)

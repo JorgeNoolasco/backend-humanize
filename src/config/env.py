@@ -3,6 +3,7 @@
 import logging
 
 # O Pydantic lê variáveis de ambiente e valida a configuração antes do uso.
+import certifi
 from pydantic import ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -39,8 +40,10 @@ def adaptar_url_neon(url: str) -> str:
         if len(certificados) > 1 or certificados == [""]:
             raise ConfiguracaoInvalida("URI do Neon possui sslrootcert inválido")
         pares = [(k, "verify-full" if k == "sslmode" else v) for k, v in pares]
-        if not certificados:
-            pares.append(("sslrootcert", "system"))
+        if not certificados or certificados == ["system"]:
+            # Usa um arquivo de CAs disponível também no runtime da Vercel.
+            pares = [(k, v) for k, v in pares if k != "sslrootcert"]
+            pares.append(("sslrootcert", certifi.where()))
         return urlunsplit(parsed._replace(query=urlencode(pares)))
     except ConfiguracaoInvalida:
         raise

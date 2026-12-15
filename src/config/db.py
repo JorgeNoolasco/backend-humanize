@@ -18,6 +18,7 @@ def _motivo_conexao(erro):
         return "tempo limite"
     mensagem = str(erro).lower()
     for trechos, motivo in (
+        (("root certificate file", "sslrootcert"), "arquivo de CA TLS"),
         (
             ("root certificate", "certificate verify failed", "server certificate"),
             "certificado TLS",
