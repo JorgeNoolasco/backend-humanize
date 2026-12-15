@@ -20,7 +20,7 @@ def main():
     if len(senha) < 12:
         raise SystemExit("A senha precisa ter pelo menos 12 caracteres.")
     # Executa INSERT parametrizado e persiste somente o hash gerado da senha.
-    with get_db() as conn:
+    with get_db(direct=True) as conn:
         conn.execute(
             "INSERT INTO usuarios (nome,email,senha_hash,perfil) VALUES (%s,%s,%s,'admin')",
             (nome, email, gerar_hash_senha(senha)),
