@@ -1,12 +1,19 @@
 # Integração com o front-end
 
-Nenhum arquivo de front-end foi alterado. Mudanças obrigatórias: criar sessão, guardar credencial sem expor em URL, mandar `X-Session-Token` nas operações do chat, executar o consentimento e a coleta conforme `etapa`, usar `mensagens_restantes` do servidor e encaminhar para contato quando a IA falhar. O endpoint antigo de mensagem foi desativado (410). No POST de solicitação use `Idempotency-Key` aleatória estável para o mesmo envio, `consentimento_dados` booleano true e credenciais da sessão quando houver conversa. O contato coletado na sessão é reutilizado; não solicite nome e telefone novamente. Caso queira corrigi-los, envie `PUT /api/chat/sessoes/{id}/contato` antes de finalizar. Consulte `CONTRATO_API.md` e OpenAPI para os modelos. Isso é uma mudança incompatível com o contrato antigo; não foi validado contra o código do front-end, que não estava neste repositório.
+## Humanize
 
-A apresentação pode agrupar `aguardando_cliente` como “Em atendimento” sem alterar o status persistido. Renderize mensagens da IA exclusivamente como texto, nunca HTML. O filtro não é infalível, e o texto da política de privacidade e o canal alternativo precisam de aprovação da equipe. Dados inseridos no contato são enviados novamente no pedido final pelo contrato atual.
+Com `CHAT_CONTACT_STAGE=before_ai`, o fluxo é **Contato → Conversa → Análise → Enviado**. Crie a sessão com `POST /api/chat/sessoes` e mostre um formulário curto de nome e telefone antes de abrir o chat. Exiba junto aos campos o aviso acordado.
 
-## Detalhe e contadores do painel
+> Usamos apenas nome e telefone, para a equipe responder você. A conversa com a IA não fica guardada, só o resumo.
 
-Consulte `GET /api/solicitacoes/contagem` e `GET /api/solicitacoes/{id}` com o token do funcionário. Os dados do contato e o link estão em `contato`, a decisão humana em `atendimento`, e os produtos e pendências em `relatorio`. Verifique `relatorio=null`, aplicação ou contato legado sem valor e número de WhatsApp inválido antes de exibir ações. Para compatibilidade o detalhe mantém os campos antigos no topo e o link antigo, porém `relatorio.aplicacao` agora é um objeto: leitores do slug antigo precisam usar `relatorio.aplicacao_slug`. Apresente a circulação com rótulo amigável e use os identificadores reais dos produtos fornecidos pelo backend.
+Envie o formulário a `POST /api/chat/sessoes/{id}/contato` e use `X-Session-Token` nas operações do chat. As mensagens enviadas à IA devem conter a descrição da obra. O servidor filtra padrões pessoais do texto e mantém o contato da sessão fora do contexto da IA.
 
+Use `etapa` e `mensagens_restantes` da resposta para avançar a interface. Gere uma `Idempotency-Key` por mensagem e preserve a mesma chave e o mesmo corpo ao reenviar. A resposta `409 CHAT_OCUPADO` indica processamento em andamento. Renderize a resposta da IA como texto. Se a IA falhar, use `POST /api/chat/sessoes/{id}/encaminhar` e siga para o envio humano com o contato já informado. Para corrigir os dados, use `PUT /api/chat/sessoes/{id}/contato`.
 
-Cada mensagem de IA também deve receber um `Idempotency-Key` único e estável em reenvios, ou não haverá deduplicação das tentativas. Uma resposta 409 `CHAT_OCUPADO` indica processamento em andamento; aguarde ou ofereça encaminhamento humano. O encaminhamento cancela a reserva lógica e impede que a resposta tardia altere o estado. Se a IA falhar, a conversa e o contato permanecem disponíveis para encaminhamento.
+Finalize com `POST /api/solicitacoes`, enviando `sessao_id`, `sessao_token` e uma `Idempotency-Key` própria para o envio. A solicitação só aparece no painel após esse POST. Se o cliente abandonar a sessão, o contato permanece temporário até a limpeza. Trate `422 VALIDACAO_INVALIDA` usando `erro.campos` e exiba uma mensagem própria para `500 ERRO_INTERNO`.
+
+## Catálogo e painel
+
+Consuma `/api/catalogo` nas telas Início, Produtos, Detalhe e Comparar. Resolva os caminhos `assets/img/produtos/...` no front-end e mantenha o selo “Padrão COPASA” das caixas sifonadas na interface. Dimensão e peso são `medida_cm` e `peso_aprox_kg`. A gestão dos produtos usa `/api/admin/produtos`, incluindo a alteração de visibilidade.
+
+Leia `sob_medida` de `GET /api/solicitacoes` para exibir e filtrar a coluna. Use `em_atendimento` para o rótulo “Em atendimento” e para a contagem. O detalhe fornece os dados do cliente em `contato`, a decisão humana em `atendimento`, os produtos e as pendências em `relatorio`. Consulte `CONTRATO_API.md` para os nomes dos campos e as rotas administrativas.

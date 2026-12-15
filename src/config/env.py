@@ -55,9 +55,8 @@ class Settings(BaseSettings):
     trust_vercel_forwarded_ip: bool = False
     solicitacao_rate_limit_per_hour: int = 5
     chat_contact_stage: str = "before_ai"
-    # A versão do aviso permite registrar qual texto de privacidade foi aceito.
+    # A integração de IA exige o filtro de privacidade.
     privacy_filter_enabled: bool = True
-    privacy_notice_version: str = "1.0"
     # A integração da empresa é opcional e separada do contato com o cliente.
     whatsapp_number: str = ""
     whatsapp_empresa_enabled: bool = False

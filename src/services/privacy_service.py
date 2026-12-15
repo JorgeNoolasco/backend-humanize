@@ -20,7 +20,7 @@ def _sem_acentos(valor):
 
 
 def filtrar(texto, dados=None):
-    """Mascara padrões conhecidos e rejeita alguns contextos pessoais sensíveis.
+    """Mascara padrões pessoais e rejeita texto que mencione credenciais.
 
     Args:
         texto: Texto que será analisado pelo filtro.
@@ -35,8 +35,13 @@ def filtrar(texto, dados=None):
     for campo, value in dados.items():
         if not isinstance(value, str) or len(value.strip()) < 3:
             continue
-        texto = re.sub(re.escape(value.strip()), "[DADO REMOVIDO]", texto, flags=re.I)
         if "nome" in campo:
+            texto = re.sub(
+                r"(?<!\w)" + re.escape(value.strip()) + r"(?!\w)",
+                "[DADO REMOVIDO]",
+                texto,
+                flags=re.I,
+            )
             # Primeiro e sobrenomes conhecidos: captura variações sem exigir nome completo.
             for parte in value.split():
                 if len(parte) >= 3:
@@ -54,10 +59,20 @@ def filtrar(texto, dados=None):
                         texto,
                         flags=re.I,
                     )
+        else:
+            texto = re.sub(
+                re.escape(value.strip()), "[DADO REMOVIDO]", texto, flags=re.I
+            )
     # Remove padrões estruturados antes de enviar texto ao provedor.
     texto = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "[EMAIL REMOVIDO]", texto)
     texto = re.sub(
         r"(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)", "[DADO REMOVIDO]", texto
+    )
+    texto = re.sub(
+        r"(\b(?:rg|identidade)\s*(?:é|:)?\s*)\d{1,2}\.?\d{3}\.?\d{3}-?[\dX]\b",
+        r"\1[DADO REMOVIDO]",
+        texto,
+        flags=re.I,
     )
     texto = re.sub(
         r"(?<!\d)(?:\+?55[ .-]?)?\(?\d{2}\)?[ .-]?9?\d{4}[ .-]?\d{4}(?!\d)",
@@ -65,14 +80,21 @@ def filtrar(texto, dados=None):
         texto,
     )
     texto = re.sub(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)", "[DADO REMOVIDO]", texto)
-    # Diante de alguns contextos sensíveis, exige reformulação em vez de encaminhar o texto.
+    texto = re.sub(
+        r"\b(?:rua|avenida|travessa)\s+[^,;\n]{1,100},\s*(?:n[º°o.]\s*)?\d{1,6}\b"
+        r"(?!\s*(?:mm|cm|m|metros?|kg|l|litros?|x)\b)",
+        "[ENDEREÇO REMOVIDO]",
+        texto,
+        flags=re.I,
+    )
+    # O vocabulário de obra passa pelo filtro. Menções a credenciais exigem reformulação.
     if re.search(
-        r"\b(?:meu nome|me chamo|sou o|sou a|moro (?:na|no|em)|meu endere[cç]o|minha senha|senha|credencial|api.key|cart[aã]o|conta banc[aá]ria|ag[eê]ncia|chave pix|token|rua|avenida|travessa|cep|cpf|rg|identidade|passaporte)\b",
+        r"\b(?:senha|credencial|api[ _-]?key|cart[aã]o de (?:cr[eé]dito|d[eé]bito)|conta banc[aá]ria|chave pix|token)\b",
         texto,
         re.I,
     ):
         raise AppError(
-            "Reformule sem dados pessoais, endereço ou credenciais.",
+            "Reformule sem credenciais ou dados bancários.",
             422,
             "DADOS_PESSOAIS",
         )

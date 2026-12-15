@@ -26,33 +26,34 @@ def test_health_and_legacy_chat():
     )
 
 
-def test_consentimento_estrito():
-    """Rejeita consentimento ausente ou diferente de booleano verdadeiro."""
+def test_solicitacao_ignora_campo_legado_de_consentimento():
+    """Valida a mesma solicitação com ou sem o campo legado."""
 
     base = {"nome_cliente": "Joana Silva", "telefone": "11999999999"}
-    for value in (False, None, "true", 1):
-        with pytest.raises(ValidationError):
-            SolicitacaoInput(**base, consentimento_dados=value)
-    with pytest.raises(ValidationError):
-        SolicitacaoInput(**base)
-    assert SolicitacaoInput(**base, consentimento_dados=True).consentimento_dados
+    dados = SolicitacaoInput(**base).model_dump()
+    assert dados == SolicitacaoInput(**base, consentimento_dados=True).model_dump()
+    assert "consentimento_dados" not in dados
 
 
 def test_privacidade_dados_conhecidos_e_medidas():
     """Verifica a filtragem de dados conhecidos e preservação de medidas."""
 
     msg = filtrar(
-        "Joana Silva, joana@example.com, (11) 99999-9999; caixa 50 x 60 cm",
+        "Joana Silva, joana@example.com, (11) 99999-9999, CPF 123.456.789-01; caixa 50 x 60 cm",
         {"nome_cliente": "Joana Silva"},
     )
     assert (
         "Joana Silva" not in msg
         and "joana@example.com" not in msg
         and "99999-9999" not in msg
+        and "123.456.789-01" not in msg
     )
     assert "50 x 60 cm" in msg
-    with pytest.raises(AppError):
-        filtrar("Meu endereço é Rua A, 123")
+    assert "Rua A, 123" not in filtrar("Meu endereço é Rua A, 123")
+    contexto = "Sou o síndico. Moro em um condomínio com passagem de carros na rua."
+    assert filtrar(contexto) == contexto
+    contexto = "Canaleta na rua do condomínio, 30 cm de largura."
+    assert filtrar(contexto, {"nome_cliente": "Ana"}) == contexto
 
 
 def test_whatsapp():
@@ -176,7 +177,11 @@ def test_dados_conhecidos_nao_chegam_ao_prompt(monkeypatch):
 
     from src.services import prompt_service
 
-    monkeypatch.setattr(prompt_service, "resumo_catalogo", lambda: [])
+    monkeypatch.setattr(
+        prompt_service,
+        "resumo_catalogo",
+        lambda: [{"slug": "caixa", "descricao": "Caixa instalada na rua"}],
+    )
     mensagem = filtrar(
         "Joana Silva, joana@example.com, (11) 99999-9999, preciso de uma caixa 50 x 60 cm",
         {"nome_cliente": "Joana Silva"},
@@ -188,6 +193,8 @@ def test_dados_conhecidos_nao_chegam_ao_prompt(monkeypatch):
         and "99999-9999" not in corpo
     )
     assert "50 x 60 cm" in corpo
+    assert "Caixa instalada na rua" in corpo
+    assert "ECOCAIXAS" in corpo
 
 
 def test_permissoes_de_admin():
@@ -269,14 +276,11 @@ def test_filtro_dados_desconhecidos_e_variacoes():
     assert "Joana" not in filtrar(
         "Joana precisa de 20 cm", {"nome_cliente": "Joana Silva"}
     )
-    for msg in (
-        "Meu RG é 12.345.678-9",
-        "Minha senha é privada",
-        "Moro na Avenida Central, 55",
-        "Sou a Beatriz",
-    ):
-        with pytest.raises(AppError):
-            filtrar(msg)
+    assert "12.345.678-9" not in filtrar("Meu RG é 12.345.678-9")
+    assert "Avenida Central, 55" not in filtrar("Moro na Avenida Central, 55")
+    assert "Beatriz" not in filtrar("Sou a Beatriz", {"nome_cliente": "Beatriz Lima"})
+    with pytest.raises(AppError):
+        filtrar("Minha senha é privada")
     assert "20 cm" in filtrar("Preciso de 20 cm")
 
 
@@ -340,4 +344,38 @@ def test_contato_invalido_gera_422():
         json={"nome_cliente": "Cliente teste", "telefone": "11111111111"},
     )
     assert response.status_code == 422
-    assert response.json()["erro"]["codigo"] == "CONTATO_INVALIDO"
+    assert response.json() == {
+        "erro": {
+            "codigo": "VALIDACAO_INVALIDA",
+            "mensagem": "Dados da requisição inválidos.",
+            "campos": ["telefone"],
+        }
+    }
+
+
+def test_cors_em_respostas_413_e_500(monkeypatch):
+    from fastapi.middleware.cors import CORSMiddleware
+
+    origem = "http://localhost:5500"
+    cors = next(
+        middleware
+        for middleware in app.user_middleware
+        if middleware.cls is CORSMiddleware
+    )
+    monkeypatch.setitem(cors.kwargs, "allow_origins", [origem])
+    monkeypatch.setattr(app, "middleware_stack", None)
+
+    def falhar(*args):
+        raise RuntimeError("Detalhe privado")
+
+    monkeypatch.setattr(catalogo_routes.catalogo, "produtos", falhar)
+    headers = {"Origin": origem}
+    grande = client.post("/api/auth/login", headers=headers, content=b"x" * 32769)
+    erro = client.get("/api/catalogo/produtos", headers=headers)
+    assert grande.status_code == 413
+    assert erro.status_code == 500
+    assert erro.json()["erro"]["codigo"] == "ERRO_INTERNO"
+    assert "Detalhe privado" not in erro.text
+    for resposta in (grande, erro):
+        assert resposta.headers["access-control-allow-origin"] == origem
+        assert resposta.headers["cache-control"] == "no-store"

@@ -21,6 +21,8 @@ class ProdutoInput(BaseModel):
     volume_l: Any = None
     capacidade: Any = None
     medidas: Any = None
+    medida_cm: str | None = None
+    peso_aprox_kg: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     tamanhos: Any = None
     opcoes: Any = None
     # Os campos estruturados preservam os formatos enviados pelo catálogo.

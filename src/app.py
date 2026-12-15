@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from src.config.env import settings
 from src.routes import api_router, legacy_health
-from src.middlewares.erros import registrar_erros
+from src.middlewares.erros import erro_interno, registrar_erros
 
 # A documentação interativa pode ser desligada pela configuração do ambiente.
 app = FastAPI(
@@ -16,29 +16,24 @@ app = FastAPI(
     redoc_url=None,
     openapi_url="/openapi.json" if settings.docs_enabled else None,
 )
-# O CORS limita as origens permitidas; ele não substitui autenticação.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.origins,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH"],
-    allow_headers=[
-        "Authorization",
-        "Content-Type",
-        "Idempotency-Key",
-        "X-Session-Token",
-    ],
-)
 
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
-    """Limita o corpo recebido e acrescenta cabeçalhos de segurança à resposta.
+    """Aplica limites e cabeçalhos antes de devolver a resposta ao CORS."""
 
-    Args:
-        request: Requisição HTTP recebida pela aplicação.
-        call_next: Próxima etapa da cadeia de middlewares.
-    """
+    try:
+        response = await _limitar_corpo(request, call_next)
+    except Exception as exc:
+        response = erro_interno(exc)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Frame-Options"] = "DENY"
+    return response
+
+
+async def _limitar_corpo(request, call_next):
+    """Rejeita corpos acima de 32 KiB e mantém o corpo disponível às rotas."""
 
     # Verifica primeiro o tamanho declarado antes de consumir o corpo.
     length = request.headers.get("content-length")
@@ -80,12 +75,22 @@ async def security_headers(request: Request, call_next):
             )
     # Mantém o corpo disponível para os validadores e endpoints seguintes.
     request._body = bytes(body)
-    response = await call_next(request)
-    # Reduz interpretações inesperadas de conteúdo e impede cache de respostas.
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["X-Frame-Options"] = "DENY"
-    return response
+    return await call_next(request)
+
+
+# O CORS também cobre as respostas geradas no middleware de segurança.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.origins,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH"],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "Idempotency-Key",
+        "X-Session-Token",
+    ],
+)
 
 
 # Registra as rotas centralizadas e preserva o caminho de saúde legado.

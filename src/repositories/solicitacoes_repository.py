@@ -2,12 +2,17 @@
 
 from psycopg.types.json import Jsonb
 from src.config.db import get_db
-from src.config.env import settings
 from src.services.whatsapp_service import link_cliente, normalizar_telefone
 from src.services.triagem_service import validar_triagem
 from src.utils.app_error import AppError
 import hashlib
 import json
+
+
+def _digest(dados):
+    return hashlib.sha256(
+        json.dumps(dados, sort_keys=True, ensure_ascii=False, default=str).encode()
+    ).hexdigest()
 
 
 def criar(d, key=None):
@@ -22,9 +27,7 @@ def criar(d, key=None):
     """
 
     # O resumo do payload detecta reutilização da chave com dados diferentes.
-    digest = hashlib.sha256(
-        json.dumps(d, sort_keys=True, ensure_ascii=False, default=str).encode()
-    ).hexdigest()
+    digest = _digest(d)
     with get_db() as conn:
         if key:
             # Serializa os reenvios mesmo antes de existir um registro com a chave.
@@ -34,7 +37,11 @@ def criar(d, key=None):
                 (key,),
             ).fetchone()
             if existing:
-                if existing.pop("idempotency_digest") != digest:
+                digest_salvo = existing.pop("idempotency_digest")
+                # Solicitações da versão anterior incluíam o aceite no cálculo do hash.
+                if digest_salvo != digest and digest_salvo != _digest(
+                    {**d, "consentimento_dados": True}
+                ):
                     raise AppError(
                         "Chave já usada com dados diferentes.",
                         409,
@@ -44,8 +51,6 @@ def criar(d, key=None):
         # Sem sessão, a solicitação pode ser um pedido direto de atendimento humano.
         triagem = None
         produtos = []
-        consentimento_em = None
-        aviso_versao = settings.privacy_notice_version
         if d.get("sessao_id") or d.get("sessao_token"):
             if not (d.get("sessao_id") and d.get("sessao_token")):
                 raise AppError("Sessão inválida.", 401, "SESSAO_INVALIDA")
@@ -58,10 +63,6 @@ def criar(d, key=None):
             if not s or s["etapa"] not in ("analise", "contato"):
                 raise AppError(
                     "Sessão inválida ou não finalizada.", 401, "SESSAO_INVALIDA"
-                )
-            if s["consentimento_em"] is None:
-                raise AppError(
-                    "Consentimento necessário.", 422, "CONSENTIMENTO_OBRIGATORIO"
                 )
             # O contato da sessão é a fonte de verdade; o cliente não pode trocá-lo silenciosamente.
             contato = s["dados_contato"] or {}
@@ -90,8 +91,6 @@ def criar(d, key=None):
                             "CONTATO_DIVERGENTE",
                         )
                 d[campo] = original
-            consentimento_em = s["consentimento_em"]
-            aviso_versao = s["aviso_versao"]
             conhecidos = {
                 f"sessao_{k}": v for k, v in (s["dados_contato"] or {}).items()
             }
@@ -116,15 +115,13 @@ def criar(d, key=None):
             )
         # A solicitação, o relatório e as associações são gravados na mesma transação.
         row = conn.execute(
-            """INSERT INTO solicitacoes(nome_cliente,telefone,email,mensagem_inicial,consentimento_dados,consentimento_em,aviso_privacidade_versao,idempotency_key,idempotency_digest)
-          VALUES (%s,%s,%s,%s,TRUE,COALESCE(%s,now()),%s,%s,%s) RETURNING id,nome_cliente,status,criado_em""",
+            """INSERT INTO solicitacoes(nome_cliente,telefone,email,mensagem_inicial,idempotency_key,idempotency_digest)
+          VALUES (%s,%s,%s,%s,%s,%s) RETURNING id,nome_cliente,status,criado_em""",
             (
                 d["nome_cliente"],
                 d["telefone"],
                 d.get("email"),
                 mensagem,
-                consentimento_em,
-                aviso_versao,
                 key,
                 digest,
             ),
@@ -152,7 +149,7 @@ def listar():
 
     with get_db() as conn:
         return conn.execute(
-            """SELECT s.id,s.nome_cliente,s.status,s.criado_em AS data_criacao,
+            """SELECT s.id,s.nome_cliente,s.status,s.sob_medida,s.criado_em AS data_criacao,
           r.dados_triagem->>'aplicacao' AS aplicacao,r.dados_triagem->>'necessidade' AS necessidade,
           r.dados_triagem->>'produto_interesse' AS produto_interesse,u.nome AS responsavel
           FROM solicitacoes s LEFT JOIN relatorios r ON r.solicitacao_id=s.id
@@ -168,7 +165,6 @@ def contagem():
             """SELECT COUNT(*) AS total,
             COUNT(*) FILTER (WHERE status='nova') AS novas,
             COUNT(*) FILTER (WHERE status='em_atendimento') AS em_atendimento,
-            COUNT(*) FILTER (WHERE status='aguardando_cliente') AS aguardando_cliente,
             COUNT(*) FILTER (WHERE status='concluida') AS concluidas,
             COUNT(*) FILTER (WHERE status='cancelada') AS canceladas FROM solicitacoes"""
         ).fetchone()

@@ -4,7 +4,6 @@
 import hashlib
 import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
 
 from psycopg.types.json import Jsonb
 
@@ -51,31 +50,32 @@ def _sessao(conn, sid, token):
     return s
 
 
+def etapa_inicial():
+    return "coleta_dados" if settings.chat_contact_stage == "before_ai" else "conversa"
+
+
 def criar():
     """Cria uma sessão com token aleatório e prazo de expiração.
 
     Returns:
-        Par com o UUID da sessão e sua credencial em texto.
+        UUID da sessão, credencial em texto e etapa inicial.
     """
 
     # O UUID identifica a sessão e o token aleatório autentica o cliente.
     sid = str(uuid.uuid4())
     token = secrets.token_urlsafe(32)
+    etapa = etapa_inicial()
     with get_db() as conn:
         conn.execute(
-            "INSERT INTO sessoes_chat(id,token_hash,etapa,expira_em) VALUES(%s,%s,'aviso_privacidade',%s)",
-            (
-                sid,
-                _hash(token),
-                datetime.now(timezone.utc)
-                + timedelta(minutes=settings.chat_session_ttl_minutes),
-            ),
+            """INSERT INTO sessoes_chat(id,token_hash,etapa,expira_em)
+            VALUES(%s,%s,%s,now()+(%s * interval '1 minute'))""",
+            (sid, _hash(token), etapa, settings.chat_session_ttl_minutes),
         )
-    return sid, token
+    return sid, token, etapa
 
 
 def consentir(sid, token, aceita):
-    """Registra o consentimento ou remove a sessão em caso de recusa.
+    """Desbloqueia uma sessão legada ou a remove em caso de recusa.
 
     Args:
         sid: Identificador da sessão de chat.
@@ -93,17 +93,11 @@ def consentir(sid, token, aceita):
         s = _sessao(conn, sid, token)
         if s["etapa"] != "aviso_privacidade":
             raise AppError("Etapa inválida.", 409, "ETAPA_INVALIDA")
-        # Sem consentimento, a sessão é removida em vez de prosseguir para o chat.
         if not aceita:
             conn.execute("DELETE FROM sessoes_chat WHERE id::text=%s", (sid,))
             return "expirado"
-        etapa = (
-            "coleta_dados" if settings.chat_contact_stage == "before_ai" else "conversa"
-        )
-        conn.execute(
-            "UPDATE sessoes_chat SET etapa=%s,consentimento_em=now(),aviso_versao=%s WHERE id::text=%s",
-            (etapa, settings.privacy_notice_version, sid),
-        )
+        etapa = etapa_inicial()
+        conn.execute("UPDATE sessoes_chat SET etapa=%s WHERE id::text=%s", (etapa, sid))
         return etapa
 
 
@@ -193,6 +187,10 @@ def reservar(sid, token, chave, mensagem):
                     "Chave já usada com outra mensagem.", 409, "IDEMPOTENCIA_CONFLITO"
                 )
             if anterior["estado"] == "concluido":
+                conn.execute(
+                    "UPDATE sessoes_chat SET expira_em=now()+(%s * interval '1 minute') WHERE id=%s",
+                    (settings.chat_session_ttl_minutes, s["id"]),
+                )
                 return s, None, chave_hash, anterior["resposta"]
         # Somente a etapa conversacional consome o limite de mensagens.
         if s["etapa"] != "conversa":
@@ -202,8 +200,15 @@ def reservar(sid, token, chave, mensagem):
         if s["mensagens_count"] >= settings.chat_max_messages:
             raise AppError("Limite da conversa atingido.", 409, "LIMITE_CHAT")
         conn.execute(
-            "UPDATE sessoes_chat SET processamento_id=%s,processamento_expira_em=now()+(%s * interval '1 second') WHERE id=%s",
-            (operacao, settings.chat_processing_lease_seconds, s["id"]),
+            """UPDATE sessoes_chat SET processamento_id=%s,
+            processamento_expira_em=now()+(%s * interval '1 second'),
+            expira_em=now()+(%s * interval '1 minute') WHERE id=%s""",
+            (
+                operacao,
+                settings.chat_processing_lease_seconds,
+                settings.chat_session_ttl_minutes,
+                s["id"],
+            ),
         )
         conn.execute(
             """INSERT INTO chat_operacoes(sessao_id,chave_hash,mensagem_hash,processamento_id,estado) VALUES(%s,%s,%s,%s,'processando')

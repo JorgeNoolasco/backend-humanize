@@ -1,73 +1,51 @@
 """Valida o cadastro e a atualização de solicitações."""
 
-from typing import Literal
+from typing import Annotated, Literal
 from pydantic import (
+    AfterValidator,
     BaseModel,
     Field,
     EmailStr,
     StrictBool,
-    field_validator,
+    StringConstraints,
     model_validator,
 )
 from src.services.whatsapp_service import normalizar_telefone
 
 
+def _validar_nome(valor: str) -> str:
+    valor = " ".join(valor.split())
+    if len(valor) < 2 or not any(c.isalpha() for c in valor):
+        raise ValueError("Nome inválido")
+    return valor
+
+
+def _validar_telefone(valor: str) -> str:
+    if not normalizar_telefone(valor):
+        raise ValueError("Telefone inválido")
+    return valor
+
+
+NomeCliente = Annotated[
+    str, StringConstraints(min_length=2, max_length=120), AfterValidator(_validar_nome)
+]
+Telefone = Annotated[
+    str,
+    StringConstraints(min_length=10, max_length=24),
+    AfterValidator(_validar_telefone),
+]
+
+
 class SolicitacaoInput(BaseModel):
-    """Valida consentimento e dados para criar uma solicitação."""
+    """Valida os dados para criar uma solicitação."""
 
     # O contato direto é opcional quando a solicitação usa uma sessão válida.
-    nome_cliente: str | None = Field(default=None, min_length=2, max_length=120)
-    telefone: str | None = Field(default=None, min_length=10, max_length=24)
+    nome_cliente: NomeCliente | None = None
+    telefone: Telefone | None = None
     email: EmailStr | None = None
     mensagem_inicial: str | None = Field(default=None, max_length=3000)
-    # O tipo estrito impede interpretar texto ou números como consentimento booleano.
-    consentimento_dados: StrictBool
     sessao_id: str | None = None
     sessao_token: str | None = None
-
-    @field_validator("nome_cliente")
-    @classmethod
-    def nome_valido(cls, v):
-        """Normaliza espaços e rejeita nomes sem letras suficientes.
-
-        Args:
-            v: Valor recebido pelo validador.
-        """
-
-        if v is None:
-            return None
-        v = " ".join(v.split())
-        if len(v) < 2 or not any(c.isalpha() for c in v):
-            raise ValueError("Nome inválido")
-        return v
-
-    @field_validator("consentimento_dados")
-    @classmethod
-    def consentimento_obrigatorio(cls, v):
-        """Rejeita qualquer valor de consentimento diferente de verdadeiro.
-
-        Args:
-            v: Valor recebido pelo validador.
-        """
-
-        if v is not True:
-            raise ValueError("Consentimento é obrigatório")
-        return v
-
-    @field_validator("telefone")
-    @classmethod
-    def telefone_valido(cls, v):
-        """Rejeita telefones fora da estrutura brasileira aceita.
-
-        Args:
-            v: Valor recebido pelo validador.
-        """
-
-        if v is None:
-            return None
-        if not normalizar_telefone(v):
-            raise ValueError("Telefone inválido")
-        return v
 
     @model_validator(mode="after")
     def contato_ou_sessao(self):
@@ -88,11 +66,6 @@ class SolicitacaoInput(BaseModel):
 class SolicitacaoPatch(BaseModel):
     """Restringe as alterações administrativas permitidas em uma solicitação."""
 
-    status: (
-        Literal[
-            "nova", "em_atendimento", "aguardando_cliente", "concluida", "cancelada"
-        ]
-        | None
-    ) = None
+    status: Literal["nova", "em_atendimento", "concluida", "cancelada"] | None = None
     sob_medida: StrictBool | None = None
     responsavel_id: int | None = Field(default=None, gt=0)

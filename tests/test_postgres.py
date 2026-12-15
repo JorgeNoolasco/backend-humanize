@@ -178,7 +178,7 @@ def test_fluxo_painel_com_postgres_e_ia_simulada(banco, monkeypatch):
                     "produto-a",
                 ],
                 "medidas_informadas": "40 cm",
-                "local": "garagem",
+                "local": "rua do condomínio",
                 "circulacao": "veiculos",
                 "informacoes_pendentes": ["Profundidade", "Quantidade"],
                 "encaminhar_funcionario": True,
@@ -195,18 +195,7 @@ def test_fluxo_painel_com_postgres_e_ia_simulada(banco, monkeypatch):
     session = client.post("/api/chat/sessoes").json()
     sid, token = session["sessao_id"], session["sessao_token"]
     hdr = {"X-Session-Token": token}
-    assert session["etapa"] == "aviso_privacidade"
-    assert (
-        client.post(
-            f"/api/chat/sessoes/{sid}/consentimento",
-            headers=hdr,
-            json={"consentimento": True},
-        ).json()["etapa"]
-        == "coleta_dados"
-    )
-    consentido = banco.execute(
-        "SELECT consentimento_em,aviso_versao FROM sessoes_chat WHERE id=%s", (sid,)
-    ).fetchone()
+    assert session["etapa"] == "coleta_dados"
     dados = {
         "nome_cliente": "Ana Cliente",
         "telefone": "(31) 99999-0014",
@@ -218,6 +207,10 @@ def test_fluxo_painel_com_postgres_e_ia_simulada(banco, monkeypatch):
         ]
         == "conversa"
     )
+    banco.execute(
+        "UPDATE sessoes_chat SET expira_em=now()+interval '1 minute' WHERE id=%s",
+        (sid,),
+    )
     response = client.post(
         f"/api/chat/sessoes/{sid}/mensagens",
         headers=hdr,
@@ -226,6 +219,11 @@ def test_fluxo_painel_com_postgres_e_ia_simulada(banco, monkeypatch):
         },
     )
     assert response.status_code == 200, response.text
+    assert response.json()["triagem"]["local"] == "rua do condomínio"
+    assert banco.execute(
+        "SELECT expira_em > now()+interval '29 minutes' AS renovada FROM sessoes_chat WHERE id=%s",
+        (sid,),
+    ).fetchone()["renovada"]
     assert response.json()["triagem"]["produto_slugs"] == ["produto-a", "produto-b"]
     corpo = json.dumps(capturas, ensure_ascii=False)
     assert all(p not in corpo for p in ("Ana Cliente", "ana@example.org", "99999-0014"))
@@ -241,7 +239,6 @@ def test_fluxo_painel_com_postgres_e_ia_simulada(banco, monkeypatch):
     )
     divergente = {
         "nome_cliente": "Outra Pessoa",
-        "consentimento_dados": True,
         "sessao_id": sid,
         "sessao_token": token,
     }
@@ -254,7 +251,6 @@ def test_fluxo_painel_com_postgres_e_ia_simulada(banco, monkeypatch):
         == 409
     )
     request_data = {
-        "consentimento_dados": True,
         "sessao_id": sid,
         "sessao_token": token,
     }
@@ -313,11 +309,9 @@ def test_fluxo_painel_com_postgres_e_ia_simulada(banco, monkeypatch):
         "Ana Cliente" not in report["resumo"] and "99999-0014" not in report["resumo"]
     )
     assert item["contato"]["link_whatsapp"] == "https://wa.me/5531999990014"
-    assert (
-        item["contato"]["consentimento_em"]
-        == consentido["consentimento_em"].isoformat()
-    )
-    assert item["contato"]["versao_aviso_privacidade"] == consentido["aviso_versao"]
+    assert item["contato"]["consentimento_dados"] is False
+    assert item["contato"]["consentimento_em"] is None
+    assert item["contato"]["versao_aviso_privacidade"] is None
     assert item["atendimento"]["sob_medida"] is None
     updated = client.patch(
         f"/api/solicitacoes/{solicitacao_id}",
@@ -334,6 +328,7 @@ def test_fluxo_painel_com_postgres_e_ia_simulada(banco, monkeypatch):
     )
     listing = client.get("/api/solicitacoes", headers=auth).json()
     assert "telefone" not in listing[0] and "email" not in listing[0]
+    assert listing[0]["sob_medida"] is True
     banco.execute("UPDATE produtos SET ativo=false WHERE slug='produto-b'")
     assert (
         len(

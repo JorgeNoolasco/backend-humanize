@@ -1,6 +1,6 @@
 # Humanize — backend
 
-API Python/FastAPI e PostgreSQL no Supabase para catálogo e encaminhamento comercial. O repositório não inclui o catálogo real. **A implementação ainda exige validação no Supabase e revisão de privacidade antes de produção**; consulte `docs/RELATORIO_CORRECOES_BACKEND.md`.
+API Python/FastAPI e PostgreSQL no Supabase para catálogo e encaminhamento comercial. O catálogo da ECOCAIXAS está em `database/catalogo.sql`. Consulte `docs/DEPLOY_VERCEL.md` para configurar o ambiente publicado.
 
 ## Windows / PowerShell
 
@@ -19,6 +19,16 @@ python -m pytest -q
 A variável de processo tem precedência sobre `.env` (inclusive `DEBUG`). A chave JWT deve ter pelo menos 32 caracteres aleatórios mesmo em desenvolvimento. A configuração de produção e preview exige URL de banco, `sslmode=verify-full` ou `verify-ca`, segredo forte e debug desligado. Use CA confiável. Não use o banco de produção nos testes. `database/seed.sql` contém dados fictícios somente para desenvolvimento e depende das migrações; nunca o execute em produção.
 
 `GET /api/health` verifica a API. OpenAPI fica em `/openapi.json` e Swagger em `/docs`; `DOCS_ENABLED=false` desabilita ambos. `GET /api/health/ready` exige autenticação e consulta o banco. Mais detalhes em `docs/CONTRATO_API.md`, `docs/INTEGRACAO_FRONTEND.md` e `docs/DEPLOY_VERCEL.md`.
+
+## Carga do catálogo ECOCAIXAS
+
+Após aplicar as migrações, execute o arquivo com `psql` usando a URL direta do banco de destino na variável de processo `DATABASE_URL_UNPOOLED`.
+
+```powershell
+psql --dbname $env:DATABASE_URL_UNPOOLED --set ON_ERROR_STOP=1 --file database/catalogo.sql
+```
+
+A carga inicial traz 3 categorias, 4 aplicações e 20 produtos. Use `database/catalogo.sql` como carga inicial deste banco. Reaplicar o arquivo atualiza os dados e as associações dos produtos incluídos, preservando sua visibilidade. Reserve `database/seed.sql` para um banco de demonstração separado.
 
 ## Testes com PostgreSQL isolado
 

@@ -1,10 +1,22 @@
 """Converte exceções em respostas HTTP padronizadas."""
 
+import logging
+
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from src.utils.app_error import AppError
+
+
+def erro_interno(exc):
+    """Registra o tipo da falha e responde sem detalhes internos."""
+
+    logging.getLogger(__name__).error("Falha inesperada: %s", type(exc).__name__)
+    return JSONResponse(
+        status_code=500,
+        content={"erro": {"codigo": "ERRO_INTERNO", "mensagem": "Erro interno."}},
+    )
 
 
 def registrar_erros(app):
@@ -32,35 +44,23 @@ def registrar_erros(app):
     # Erros de entrada não refletem os valores recebidos na requisição.
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
-        # Não refletir payloads ou dados pessoais da entrada.
-        """Oculta o conteúdo de entrada ao responder a erro de validação.
+        """Devolve apenas o primeiro nome de campo de cada localização inválida."""
 
-        Args:
-            request: Requisição HTTP recebida pela aplicação.
-            exc: Exceção capturada pelo tratador.
-        """
-
+        locais = (erro["loc"] for erro in exc.errors())
+        campos = list(
+            dict.fromkeys(
+                local[1]
+                for local in locais
+                if len(local) > 1 and isinstance(local[1], str)
+            )
+        )
         return JSONResponse(
             status_code=422,
             content={
                 "erro": {
                     "codigo": "VALIDACAO_INVALIDA",
                     "mensagem": "Dados da requisição inválidos.",
+                    "campos": campos,
                 }
             },
-        )
-
-    # Falhas inesperadas não expõem detalhes internos na resposta.
-    @app.exception_handler(Exception)
-    async def erro_interno(request: Request, exc: Exception):
-        """Retorna uma mensagem genérica para exceções inesperadas.
-
-        Args:
-            request: Requisição HTTP recebida pela aplicação.
-            exc: Exceção capturada pelo tratador.
-        """
-
-        return JSONResponse(
-            status_code=500,
-            content={"erro": {"codigo": "ERRO_INTERNO", "mensagem": "Erro interno."}},
         )

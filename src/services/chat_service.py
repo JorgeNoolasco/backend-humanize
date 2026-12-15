@@ -1,7 +1,6 @@
 """Orquestra o atendimento e a transição das sessões de chat."""
 
 import secrets
-from pydantic import ValidationError
 from src.config.env import settings
 from src.repositories import chat_repository as repo
 from src.services.privacy_service import filtrar
@@ -32,15 +31,21 @@ def estado(etapa, count=0, **kwargs):
     }
 
 
-def criar():
-    """Abre uma sessão e apresenta o aviso inicial de privacidade."""
+MENSAGEM_INICIAL = {
+    "coleta_dados": "Informe seu nome e telefone.",
+    "conversa": "Conte como podemos ajudar com sua obra.",
+}
 
-    sid, token = repo.criar()
+
+def criar():
+    """Abre uma sessão na etapa configurada para a coleta do contato."""
+
+    sid, token, etapa = repo.criar()
     return estado(
-        "aviso_privacidade",
+        etapa,
         sessao_id=sid,
         sessao_token=token,
-        mensagem="Olá! Seus dados serão usados para atendimento comercial. Você concorda?",
+        mensagem=MENSAGEM_INICIAL[etapa],
     )
 
 
@@ -54,11 +59,7 @@ def consentir(sid, token, payload):
     """
 
     etapa = repo.consentir(sid, token, payload.consentimento)
-    msg = {
-        "expirado": "Sem consentimento não podemos registrar seus dados. Procure outro canal de atendimento.",
-        "coleta_dados": "Informe nome, telefone e e-mail opcional.",
-        "conversa": "Conte como podemos ajudar com sua obra.",
-    }[etapa]
+    msg = MENSAGEM_INICIAL.get(etapa, "Sessão encerrada.")
     return estado(etapa, mensagem=msg)
 
 
@@ -72,11 +73,7 @@ def contato(sid, token, payload, editar=False):
         editar: Indica se o contato existente deve ser corrigido.
     """
 
-    try:
-        dados = payload.validar_contato()
-    except ValidationError as exc:
-        raise AppError("Contato inválido.", 422, "CONTATO_INVALIDO") from exc
-    etapa, count = repo.salvar_contato(sid, token, dados, editar)
+    etapa, count = repo.salvar_contato(sid, token, payload.model_dump(), editar)
     return estado(
         etapa,
         count,
@@ -138,7 +135,7 @@ def mensagem(sid, token, payload, chave=None):
             if item.get("role") in ("user", "assistant")
         ]
         # A chamada ao provedor ocorre depois que a conexão da reserva foi encerrada.
-        resultado = consultar_ia(montar_prompt(texto, historico, s["dados_contato"]))
+        resultado = consultar_ia(montar_prompt(texto, historico))
 
         # A resposta é revalidada em nova transação antes de alterar a sessão.
         def preparar(conn, sessao):

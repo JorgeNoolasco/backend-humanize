@@ -1,5 +1,6 @@
 """Persiste produtos, categorias e usuários administrativos."""
 
+from psycopg.errors import ForeignKeyViolation, UniqueViolation
 from psycopg.types.json import Jsonb
 from src.config.db import get_db
 from src.utils.security import gerar_hash_senha
@@ -18,6 +19,8 @@ FIELDS = (
     "volume_l",
     "capacidade",
     "medidas",
+    "medida_cm",
+    "peso_aprox_kg",
     "tamanhos",
     "opcoes",
     "especificacoes",
@@ -74,24 +77,36 @@ def _links(conn, pid, ids):
         )
 
 
+def _salvar_produto(sql, params, aplicacao_ids):
+    """Grava o produto e suas associações na mesma transação."""
+
+    try:
+        with get_db() as conn:
+            row = conn.execute(sql, params).fetchone()
+            if not row:
+                raise AppError("Produto não encontrado.", 404, "PRODUTO_NAO_ENCONTRADO")
+            _links(conn, row["id"], aplicacao_ids)
+            return row
+    except UniqueViolation as exc:
+        if exc.diag.constraint_name == "produtos_slug_unique":
+            raise AppError("Slug já cadastrado.", 409, "SLUG_REPETIDO") from exc
+        raise
+    except ForeignKeyViolation as exc:
+        if exc.diag.constraint_name == "produtos_categoria_id_fkey":
+            raise AppError("Categoria inválida.", 422, "CATEGORIA_INVALIDA") from exc
+        raise
+
+
 def criar_produto(d):
-    """Insere um produto e suas aplicações na mesma transação.
+    """Insere um produto e suas aplicações."""
 
-    Args:
-        d: Dicionário de dados validados usado na operação.
-    """
-
-    with get_db() as conn:
-        row = conn.execute(
-            "INSERT INTO produtos ("
-            + ",".join(FIELDS)
-            + ") VALUES ("
-            + ",".join(["%s"] * len(FIELDS))
-            + ") RETURNING *",
-            _values(d),
-        ).fetchone()
-        _links(conn, row["id"], d["aplicacao_ids"])
-        return row
+    colunas = ",".join(FIELDS)
+    parametros = ",".join(["%s"] * len(FIELDS))
+    return _salvar_produto(
+        f"INSERT INTO produtos ({colunas}) VALUES ({parametros}) RETURNING *",
+        _values(d),
+        d["aplicacao_ids"],
+    )
 
 
 def editar_produto(pid, d):
@@ -102,17 +117,12 @@ def editar_produto(pid, d):
         d: Dicionário de dados validados usado na operação.
     """
 
-    with get_db() as conn:
-        row = conn.execute(
-            "UPDATE produtos SET "
-            + ",".join(k + "=%s" for k in FIELDS)
-            + ",atualizado_em=now() WHERE id=%s RETURNING *",
-            _values(d) + [pid],
-        ).fetchone()
-        if not row:
-            raise AppError("Produto não encontrado.", 404, "PRODUTO_NAO_ENCONTRADO")
-        _links(conn, pid, d["aplicacao_ids"])
-        return row
+    alteracoes = ",".join(k + "=%s" for k in FIELDS)
+    return _salvar_produto(
+        f"UPDATE produtos SET {alteracoes},atualizado_em=now() WHERE id=%s RETURNING *",
+        _values(d) + [pid],
+        d["aplicacao_ids"],
+    )
 
 
 def ativar(pid, ativo):
@@ -140,11 +150,18 @@ def criar_categoria(d):
         d: Dicionário de dados validados usado na operação.
     """
 
-    with get_db() as conn:
-        return conn.execute(
-            "INSERT INTO categorias(nome,descricao,slug) VALUES(%s,%s,%s) RETURNING id,nome,slug",
-            (d["nome"], d.get("descricao"), d["slug"]),
-        ).fetchone()
+    try:
+        with get_db() as conn:
+            return conn.execute(
+                "INSERT INTO categorias(nome,descricao,slug) VALUES(%s,%s,%s) RETURNING id,nome,slug",
+                (d["nome"], d.get("descricao"), d["slug"]),
+            ).fetchone()
+    except UniqueViolation as exc:
+        if exc.diag.constraint_name == "categorias_slug_unique":
+            raise AppError("Slug já cadastrado.", 409, "SLUG_REPETIDO") from exc
+        if exc.diag.constraint_name == "categorias_nome_key":
+            raise AppError("Nome já cadastrado.", 409, "NOME_REPETIDO") from exc
+        raise
 
 
 def criar_usuario(d):
@@ -154,9 +171,18 @@ def criar_usuario(d):
         d: Dicionário de dados validados usado na operação.
     """
 
-    with get_db() as conn:
-        return conn.execute(
-            "INSERT INTO usuarios(nome,email,senha_hash,perfil) VALUES(%s,%s,%s,%s) RETURNING id,nome,email,perfil",
-            # A senha é transformada em hash antes de chegar ao banco.
-            (d["nome"], d["email"].lower(), gerar_hash_senha(d["senha"]), d["perfil"]),
-        ).fetchone()
+    try:
+        with get_db() as conn:
+            return conn.execute(
+                "INSERT INTO usuarios(nome,email,senha_hash,perfil) VALUES(%s,%s,%s,%s) RETURNING id,nome,email,perfil",
+                (
+                    d["nome"],
+                    d["email"].lower(),
+                    gerar_hash_senha(d["senha"]),
+                    d["perfil"],
+                ),
+            ).fetchone()
+    except UniqueViolation as exc:
+        if exc.diag.constraint_name == "usuarios_email_key":
+            raise AppError("E-mail já cadastrado.", 409, "EMAIL_REPETIDO") from exc
+        raise
