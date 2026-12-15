@@ -1,70 +1,46 @@
-# EcoCaixas Backend — Python + PostgreSQL
+# Humanize — backend
 
-Backend inicial do MVP usando Python 3.11+, FastAPI e PostgreSQL.
+API Python/FastAPI e PostgreSQL no Supabase para catálogo e encaminhamento comercial. O repositório não inclui o catálogo real. **A implementação ainda exige validação no Supabase e revisão de privacidade antes de produção**; consulte `docs/RELATORIO_CORRECOES_BACKEND.md`.
 
-## Instalação (Windows PowerShell)
+## Windows / PowerShell
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env
-```
-
-Edite `.env` com a URL do PostgreSQL e um `JWT_SECRET` forte. Nunca envie o `.env` ao Git.
-
-## Banco de dados
-
-Crie o banco `ecocaixas` e execute:
-
-```bash
-psql -U postgres -d ecocaixas -f database/schema.sql
-psql -U postgres -d ecocaixas -f database/seed.sql
-```
-
-Também é possível executar os dois SQLs pelo pgAdmin.
-
-## Executar
-
-```bash
-uvicorn src.app:app --reload
-```
-
-API: http://localhost:8000  
-Swagger: http://localhost:8000/docs  
-Saúde: http://localhost:8000/health
-
-## Rotas previstas
-
-- GET `/api/catalogo/aplicacoes`
-- GET `/api/catalogo/categorias`
-- GET `/api/catalogo/produtos`
-- GET `/api/catalogo/comparar?ids=1&ids=2`
-- POST `/api/chat/mensagens`
-- POST `/api/solicitacoes`
-- GET `/api/solicitacoes` (autenticado)
-- GET `/api/solicitacoes/{id}` (autenticado)
-- POST `/api/auth/login`
-- POST/PUT `/api/admin/produtos`
-- POST `/api/admin/categorias`
-- POST `/api/admin/usuarios`
-
-## Observações de implementação
-
-- O schema possui 8 tabelas: usuarios, aplicacoes, categorias, produtos, produto_aplicacoes, solicitacoes, mensagens e relatorios.
-- O seed usa apenas registros fictícios. Ele não cria senha padrão de administrador.
-- O endpoint de chat é uma base inicial; ainda falta persistir o histórico e o relatório na solicitação.
-- O limitador atual fica em memória e serve para desenvolvimento em uma única instância. Em produção, use Redis ou solução compartilhada.
-- A API de IA deve ser compatível com Chat Completions e retornar JSON no formato descrito no prompt. Ajuste ao provedor escolhido.
-- Revise autorização por funcionário, retenção dos dados, política de privacidade, CORS e controles LGPD antes de publicar.
-
-
-## Criar o primeiro administrador
-
-Depois de configurar `.env` e criar as tabelas:
-
-```bash
+# Defina DATABASE_URL e JWT_SECRET em .env; nunca versione esse arquivo.
+python -m scripts.migrar_banco
 python -m scripts.criar_admin
+uvicorn main:app --reload
+python -m pytest -q
 ```
 
-A senha é solicitada no terminal e armazenada como hash Argon2. Não existe senha padrão no projeto.
+A variável de processo tem precedência sobre `.env` (inclusive `DEBUG`). A chave JWT deve ter pelo menos 32 caracteres aleatórios mesmo em desenvolvimento. A configuração de produção e preview exige URL de banco, `sslmode=verify-full` ou `verify-ca`, segredo forte e debug desligado. Use CA confiável. Não use o banco de produção nos testes. `database/seed.sql` contém dados fictícios somente para desenvolvimento e depende das migrações; nunca o execute em produção.
+
+`GET /api/health` verifica a API. OpenAPI fica em `/openapi.json` e Swagger em `/docs`; `DOCS_ENABLED=false` desabilita ambos. `GET /api/health/ready` exige autenticação e consulta o banco. Mais detalhes em `docs/CONTRATO_API.md`, `docs/INTEGRACAO_FRONTEND.md` e `docs/DEPLOY_VERCEL.md`.
+
+## Testes com PostgreSQL isolado
+
+Use um servidor e banco exclusivos para testes; não aponte para Supabase de produção. O nome do banco deve terminar em `_test`. O teste cria e remove schemas próprios. Por exemplo, depois de criar o banco isolado e ativar a virtualenv:
+
+```powershell
+$env:TEST_DATABASE_URL = "postgresql://USUARIO@127.0.0.1:55439/humanize_test"
+$env:HUMANIZE_TEST_DATABASE = "1"
+$env:DEBUG = "false"
+python -m pytest -q
+```
+
+Sem essas variáveis, os testes de PostgreSQL são ignorados. Consulte `docs/DEPLOY_VERCEL.md` para Supabase, TLS, RLS e papéis.
+
+## Auditoria V2
+
+As rotas ficam em `src/routes.py`; `/health` permanece como compatibilidade. O chat usa reserva com prazo em `chat_operacoes`, sem manter conexão PostgreSQL enquanto chama o provedor. Para evitar reenvios duplicados, envie `Idempotency-Key` também nas mensagens. O contato já coletado na sessão é reutilizado ao registrar solicitação. Veja detalhes em `docs/CONTRATO_API.md`.
+
+Antes de usar dados reais, aplique migrations com papel de manutenção, configure o papel dedicado, RLS e limpeza física agendada conforme `docs/CONFIGURACAO_SUPABASE.md`; confirme essas etapas no projeto. No Vercel defina as variáveis de sistema e confirme o `maxDuration=60` de `vercel.json`. IA permanece desativada por padrão e requer `AI_ALLOWED_HOSTS`, URL HTTPS, modelo e chave, além de avaliação de privacidade.
+
+## Organização e estilo do código
+
+As rotas estão em `src/routes.py`. Os controladores encaminham as requisições aos serviços, os repositórios concentram o acesso ao PostgreSQL e os validadores descrevem os dados aceitos. As migrações e os scripts de permissões ficam em `database/`. Comentários e docstrings explicam as decisões relevantes em cada camada.
+
+Para verificar a apresentação, com Black e Ruff disponíveis no ambiente de desenvolvimento, execute `python -m black --check main.py src scripts tests` e `python -m ruff check --isolated --select E4,E7,E9,F main.py src scripts tests`. As regras selecionadas verificam erros básicos de sintaxe e nomes; outras regras de lint podem exigir avaliação específica do projeto.

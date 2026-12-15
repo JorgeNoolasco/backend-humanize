@@ -1,17 +1,10 @@
--- Somente dados fictícios para desenvolvimento.
--- ON CONFLICT evita duplicar aplicações quando o arquivo é executado novamente.
-INSERT INTO aplicacoes(nome,descricao) VALUES
-('Drenagem','Aplicação demonstrativa'),('Instalação hidráulica','Aplicação demonstrativa'),('Obras','Aplicação demonstrativa')
-ON CONFLICT(nome) DO NOTHING;
--- O mesmo mecanismo mantém os nomes das categorias sem duplicatas.
-INSERT INTO categorias(nome,descricao) VALUES
-('Caixas','Caixas pré-moldadas'),('Canaletas','Canaletas pré-moldadas'),('Acessórios','Acessórios')
-ON CONFLICT(nome) DO NOTHING;
--- SELECT obtém a categoria pelo nome; NOT EXISTS evita inserir o produto duas vezes.
--- O produto é fictício e não substitui os dados que ainda devem vir da empresa.
-INSERT INTO produtos(categoria_id,nome,descricao,especificacoes)
-SELECT id,'Produto demonstrativo - Caixa de passagem',
-'Produto fictício para testar o catálogo. Confirmar especificações com a empresa.',
-'{"demonstracao":true}'::jsonb FROM categorias WHERE nome='Caixas'
-AND NOT EXISTS(SELECT 1 FROM produtos WHERE nome='Produto demonstrativo - Caixa de passagem');
--- Crie o administrador com senha definida localmente usando o procedimento do README.
+-- Dados fictícios exclusivos para ambiente de desenvolvimento/teste.
+-- Nunca execute no banco de produção.
+-- Inclui uma aplicação fictícia apenas quando seu slug ainda não existir.
+INSERT INTO aplicacoes(slug,nome,descricao) VALUES ('demonstracao','Demonstração','Dados fictícios') ON CONFLICT(slug) DO NOTHING;
+-- Inclui uma categoria fictícia apenas quando seu slug ainda não existir.
+INSERT INTO categorias(slug,nome,descricao) VALUES ('demonstracao','Demonstração','Dados fictícios') ON CONFLICT(slug) DO NOTHING;
+-- Associa o produto fictício à categoria de demonstração existente.
+INSERT INTO produtos(slug,categoria_id,nome,descricao,especificacoes)
+ SELECT 'produto-demonstracao',id,'Produto demonstrativo','Produto fictício, não representa o catálogo real.', '{"demonstracao":true}'::jsonb
+ FROM categorias WHERE slug='demonstracao' ON CONFLICT(slug) DO NOTHING;

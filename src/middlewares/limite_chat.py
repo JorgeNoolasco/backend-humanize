@@ -1,25 +1,51 @@
-# Aplica limites simples por IP em memória ao chat e às solicitações.
+"""Aplica limites persistentes e identifica a origem da requisição."""
 
-from collections import defaultdict, deque
-from time import time
-from fastapi import Request
+import hashlib
+import ipaddress
 from src.config.env import settings
+from src.config.db import get_db
 from src.utils.app_error import AppError
 
-# Limite em memória: adequado apenas para MVP em uma instância.
-# Para produção/múltiplas instâncias, migrar para Redis.
-_historico = defaultdict(deque)
 
-# Conta requisições recentes por IP em memória e rejeita aquelas que ultrapassam o limite configurado.
-def limite_chat(request: Request):
-    # A chave é o IP observado diretamente pela aplicação, sem ler cabeçalhos de proxy.
-    ip = request.client.host if request.client else "desconhecido"
-    agora = time()
-    fila = _historico[ip]
-    # Retira do início da fila os registros que já saíram da janela de tempo.
-    while fila and agora - fila[0] > settings.chat_limit_window_seconds:
-        fila.popleft()
-    if len(fila) >= settings.chat_limit_requests:
-        raise AppError("Limite de mensagens atingido.", 429, "LIMITE_CHAT")
-    # Registra a tentativa aceita para contá-la nas próximas chamadas.
-    fila.append(agora)
+def limitar(chave, limite):
+    # A contagem é atômica entre instâncias.
+    """Incrementa o contador persistente e rejeita o excesso de requisições.
+
+    Args:
+        chave: Chave que identifica a operação ou a janela de limite.
+        limite: Quantidade máxima permitida na janela configurada.
+    """
+
+    # O hash evita guardar a chave original diretamente na tabela de limites.
+    chave = hashlib.sha256(chave.encode()).hexdigest()
+    # O incremento ocorre no PostgreSQL para ser compartilhado entre instâncias.
+    with get_db() as conn:
+        row = conn.execute(
+            """INSERT INTO rate_limits(chave,janela,total) VALUES(%s,date_trunc('hour',now()),1)
+          ON CONFLICT(chave,janela) DO UPDATE SET total=rate_limits.total+1 RETURNING total""",
+            (chave,),
+        ).fetchone()
+    # O excesso é informado somente após o contador persistente ser atualizado.
+    if row["total"] > limite:
+        raise AppError("Limite de requisições atingido.", 429, "LIMITE_ATINGIDO")
+
+
+def ip_request(request):
+    # Só habilitar quando todo o tráfego chega diretamente pela Vercel, sem proxy externo confiável.
+    """Obtém o IP observado ou o cabeçalho Vercel quando explicitamente confiável.
+
+    Args:
+        request: Requisição HTTP recebida pela aplicação.
+
+    Returns:
+        Endereço IP utilizado como parte da chave de limitação.
+    """
+
+    if settings.vercel == "1" and settings.trust_vercel_forwarded_ip:
+        try:
+            return str(
+                ipaddress.ip_address(request.headers.get("x-forwarded-for", "").strip())
+            )
+        except ValueError:
+            pass
+    return request.client.host if request.client else "desconhecido"

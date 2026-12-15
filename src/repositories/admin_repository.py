@@ -1,36 +1,162 @@
-# Executa no PostgreSQL as operações administrativas de catálogo e usuários.
+"""Persiste produtos, categorias e usuários administrativos."""
 
+from psycopg.types.json import Jsonb
 from src.config.db import get_db
 from src.utils.security import gerar_hash_senha
 from src.utils.app_error import AppError
 
-# Insere os campos do produto, confirma a transação e devolve ID e nome.
+# A ordem fixa mantém os valores alinhados às colunas das consultas.
+FIELDS = (
+    "categoria_id",
+    "slug",
+    "nome",
+    "descricao",
+    "imagem_url",
+    "imagem_medidas",
+    "resumo_card",
+    "fotos",
+    "volume_l",
+    "capacidade",
+    "medidas",
+    "tamanhos",
+    "opcoes",
+    "especificacoes",
+    "ordem",
+    "ativo",
+)
+# Esses campos são adaptados explicitamente ao tipo JSONB do PostgreSQL.
+JSON_FIELDS = {
+    "fotos",
+    "volume_l",
+    "capacidade",
+    "medidas",
+    "tamanhos",
+    "opcoes",
+    "especificacoes",
+}
+
+
+def _values(d):
+    """Prepara os valores do produto e adapta estruturas Python para JSONB.
+
+    Args:
+        d: Dicionário de dados validados usado na operação.
+    """
+
+    return [
+        Jsonb(d.get(k)) if k in JSON_FIELDS and d.get(k) is not None else d.get(k)
+        for k in FIELDS
+    ]
+
+
+def _links(conn, pid, ids):
+    """Substitui as associações de aplicações após verificar os identificadores.
+
+    Args:
+        conn: Conexão PostgreSQL da transação corrente.
+        pid: Identificador numérico do produto.
+        ids: Identificadores informados para a operação.
+    """
+
+    # Não permite repetir aplicações na associação do produto.
+    if len(set(ids)) != len(ids):
+        raise AppError("Aplicações duplicadas.", 422, "APLICACAO_INVALIDA")
+    if ids and conn.execute(
+        "SELECT count(*) AS n FROM aplicacoes WHERE id=ANY(%s) AND ativo", (ids,)
+    ).fetchone()["n"] != len(ids):
+        raise AppError("Aplicação inválida.", 422, "APLICACAO_INVALIDA")
+    # A substituição das associações participa da mesma transação do produto.
+    conn.execute("DELETE FROM produto_aplicacoes WHERE produto_id=%s", (pid,))
+    for aid in ids:
+        conn.execute(
+            "INSERT INTO produto_aplicacoes(produto_id,aplicacao_id) VALUES (%s,%s)",
+            (pid, aid),
+        )
+
+
 def criar_produto(d):
-    with get_db() as conn:
-        # RETURNING devolve os campos sem precisar executar uma segunda consulta.
-        # especificacoes é passada diretamente, sem Jsonb(); isso pode falhar no Psycopg 3.
-        row = conn.execute("INSERT INTO produtos(categoria_id,nome,descricao,imagem_url,especificacoes) VALUES(%s,%s,%s,%s,%s) RETURNING id,nome",
-            (d["categoria_id"],d["nome"],d.get("descricao"),d.get("imagem_url"),d.get("especificacoes",{}))).fetchone()
-        conn.commit(); return dict(row)
+    """Insere um produto e suas aplicações na mesma transação.
 
-# Atualiza os campos do produto e informa erro se o ID não existir.
-def editar_produto(pid,d):
-    with get_db() as conn:
-        row = conn.execute("UPDATE produtos SET categoria_id=%s,nome=%s,descricao=%s,imagem_url=%s,especificacoes=%s,atualizado_em=NOW() WHERE id=%s RETURNING id,nome",
-            (d["categoria_id"],d["nome"],d.get("descricao"),d.get("imagem_url"),d.get("especificacoes",{}),pid)).fetchone()
-        if not row: raise AppError("Produto não encontrado.",404,"PRODUTO_NAO_ENCONTRADO")
-        conn.commit(); return dict(row)
+    Args:
+        d: Dicionário de dados validados usado na operação.
+    """
 
-# Insere uma categoria e retorna seu ID e nome.
+    with get_db() as conn:
+        row = conn.execute(
+            "INSERT INTO produtos ("
+            + ",".join(FIELDS)
+            + ") VALUES ("
+            + ",".join(["%s"] * len(FIELDS))
+            + ") RETURNING *",
+            _values(d),
+        ).fetchone()
+        _links(conn, row["id"], d["aplicacao_ids"])
+        return row
+
+
+def editar_produto(pid, d):
+    """Atualiza um produto e substitui suas aplicações na mesma transação.
+
+    Args:
+        pid: Identificador numérico do produto.
+        d: Dicionário de dados validados usado na operação.
+    """
+
+    with get_db() as conn:
+        row = conn.execute(
+            "UPDATE produtos SET "
+            + ",".join(k + "=%s" for k in FIELDS)
+            + ",atualizado_em=now() WHERE id=%s RETURNING *",
+            _values(d) + [pid],
+        ).fetchone()
+        if not row:
+            raise AppError("Produto não encontrado.", 404, "PRODUTO_NAO_ENCONTRADO")
+        _links(conn, pid, d["aplicacao_ids"])
+        return row
+
+
+def ativar(pid, ativo):
+    """Atualiza o indicador de visibilidade de um produto.
+
+    Args:
+        pid: Identificador numérico do produto.
+        ativo: Indicador de visibilidade solicitado.
+    """
+
+    with get_db() as conn:
+        row = conn.execute(
+            "UPDATE produtos SET ativo=%s,atualizado_em=now() WHERE id=%s RETURNING *",
+            (ativo, pid),
+        ).fetchone()
+        if not row:
+            raise AppError("Produto não encontrado.", 404, "PRODUTO_NAO_ENCONTRADO")
+        return row
+
+
 def criar_categoria(d):
-    with get_db() as conn:
-        row=conn.execute("INSERT INTO categorias(nome,descricao) VALUES(%s,%s) RETURNING id,nome",(d["nome"],d.get("descricao"))).fetchone()
-        conn.commit(); return dict(row)
+    """Insere uma categoria com os dados informados.
 
-# Converte o e-mail para minúsculas e grava o hash da senha em vez da senha original.
-def criar_usuario(d):
+    Args:
+        d: Dicionário de dados validados usado na operação.
+    """
+
     with get_db() as conn:
-        # O valor enviado para senha_hash é gerado antes da inserção pelo pwdlib.
-        row=conn.execute("INSERT INTO usuarios(nome,email,senha_hash,perfil) VALUES(%s,%s,%s,%s) RETURNING id,nome,email,perfil",
-            (d["nome"],d["email"].lower(),gerar_hash_senha(d["senha"]),d["perfil"])).fetchone()
-        conn.commit(); return dict(row)
+        return conn.execute(
+            "INSERT INTO categorias(nome,descricao,slug) VALUES(%s,%s,%s) RETURNING id,nome,slug",
+            (d["nome"], d.get("descricao"), d["slug"]),
+        ).fetchone()
+
+
+def criar_usuario(d):
+    """Insere um usuário interno armazenando apenas o hash da senha.
+
+    Args:
+        d: Dicionário de dados validados usado na operação.
+    """
+
+    with get_db() as conn:
+        return conn.execute(
+            "INSERT INTO usuarios(nome,email,senha_hash,perfil) VALUES(%s,%s,%s,%s) RETURNING id,nome,email,perfil",
+            # A senha é transformada em hash antes de chegar ao banco.
+            (d["nome"], d["email"].lower(), gerar_hash_senha(d["senha"]), d["perfil"]),
+        ).fetchone()

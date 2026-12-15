@@ -1,12 +1,62 @@
-# Encaminha os dados validados de operações administrativas ao repositório.
+"""Encaminha as operações administrativas ao repositório."""
 
 from src.repositories import admin_repository as repo
+from src.repositories.catalogo_repository import listar_produtos
 
-# Converte o modelo validado em dicionário e encaminha a criação ao repositório.
-def criar_produto(payload): return repo.criar_produto(payload.model_dump())
-# Encaminha o identificador e os campos validados para atualização.
-def editar_produto(produto_id, payload): return repo.editar_produto(produto_id, payload.model_dump())
-# Encaminha os campos validados da categoria ao repositório.
-def criar_categoria(payload): return repo.criar_categoria(payload.model_dump())
-# Encaminha os campos validados do usuário ao repositório.
-def criar_usuario(payload): return repo.criar_usuario(payload.model_dump())
+
+def produtos():
+    """Lista produtos para a administração, inclusive os ocultos."""
+
+    return listar_produtos(include_hidden=True)
+
+
+def criar_produto(payload):
+    """Encaminha o cadastro de um produto validado.
+
+    Args:
+        payload: Modelo Pydantic com os dados recebidos e validados.
+    """
+
+    return repo.criar_produto(payload.model_dump())
+
+
+def editar_produto(pid, payload):
+    """Encaminha a substituição dos dados de um produto.
+
+    Args:
+        pid: Identificador numérico do produto.
+        payload: Modelo Pydantic com os dados recebidos e validados.
+    """
+
+    return repo.editar_produto(pid, payload.model_dump())
+
+
+def ativar(pid, payload):
+    """Encaminha a alteração de visibilidade de um produto.
+
+    Args:
+        pid: Identificador numérico do produto.
+        payload: Modelo Pydantic com os dados recebidos e validados.
+    """
+
+    return repo.ativar(pid, payload.ativo)
+
+
+def criar_categoria(payload):
+    """Encaminha o cadastro de uma categoria validada.
+
+    Args:
+        payload: Modelo Pydantic com os dados recebidos e validados.
+    """
+
+    return repo.criar_categoria(payload.model_dump())
+
+
+def criar_usuario(payload):
+    """Encaminha o cadastro de um usuário interno validado.
+
+    Args:
+        payload: Modelo Pydantic com os dados recebidos e validados.
+    """
+
+    return repo.criar_usuario(payload.model_dump())

@@ -1,26 +1,54 @@
-# Define e valida os dados recebidos nas operações administrativas.
+"""Define os modelos de entrada das operações administrativas."""
+
+from typing import Any, Literal
 
 from pydantic import BaseModel, EmailStr, Field
-from typing import Literal
 
-# Define categoria, nome, descrição, URL de imagem e especificações do produto.
+
 class ProdutoInput(BaseModel):
-    # Field aplica o comprimento permitido ao nome; outros campos são opcionais.
-    categoria_id: int
+    """Valida os campos usados para cadastrar ou substituir um produto."""
+
+    categoria_id: int = Field(gt=0)
+    slug: str = Field(
+        min_length=1, max_length=150, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    )
     nome: str = Field(min_length=2, max_length=150)
     descricao: str | None = None
     imagem_url: str | None = None
-    especificacoes: dict = {}
+    imagem_medidas: str | None = None
+    resumo_card: str | None = None
+    fotos: Any = Field(default_factory=list)
+    volume_l: Any = None
+    capacidade: Any = None
+    medidas: Any = None
+    tamanhos: Any = None
+    opcoes: Any = None
+    # Os campos estruturados preservam os formatos enviados pelo catálogo.
+    especificacoes: Any = Field(default_factory=dict)
+    ordem: int = 0
+    ativo: bool = True
+    aplicacao_ids: list[int] = Field(default_factory=list, max_length=100)
 
-# Limita os campos recebidos para uma categoria.
+
+class ProdutoPatch(BaseModel):
+    """Valida a alteração do indicador de visibilidade de um produto."""
+
+    ativo: bool
+
+
 class CategoriaInput(BaseModel):
+    """Valida os dados administrativos de uma categoria."""
+
     nome: str = Field(min_length=2, max_length=100)
     descricao: str | None = None
+    slug: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
-# Exige e-mail válido e senha com pelo menos doze caracteres para criar usuário.
+
 class UsuarioInput(BaseModel):
-    # EmailStr valida o formato e Literal restringe os perfis possíveis.
-    nome: str
+    """Valida os dados de um usuário interno criado por um administrador."""
+
+    nome: str = Field(min_length=2, max_length=120)
     email: EmailStr
+    # A senha só é aceita dentro do comprimento definido e será armazenada como hash.
     senha: str = Field(min_length=12, max_length=128)
     perfil: Literal["admin", "funcionario"] = "funcionario"
