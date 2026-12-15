@@ -31,3 +31,10 @@ Para rollback de código use o deployment anterior da Vercel, após confirmar qu
 ## Identificação de IP e privacidade
 
 Por padrão usa-se o IP diretamente observado, que pode ser um proxy compartilhado. `TRUST_VERCEL_FORWARDED_IP=true` apenas é considerado com `VERCEL=1` e aceita um único endereço IP válido do `X-Forwarded-For`. Ative apenas depois de confirmar que toda requisição chega diretamente pela Vercel e que não há trusted proxy externo capaz de fornecer esse cabeçalho. A Vercel documenta a sobrescrita do cabeçalho e a exceção para proxy confiável: https://vercel.com/docs/headers/request-headers . Monitore falsos positivos e abuso. O filtro de privacidade é conservador e falível; revisar catálogo, respostas, política do provedor e tratamento jurídico antes de ativar IA.
+
+
+## Diagnóstico de falha na inicialização
+
+Se os logs mostrarem que `Settings` rejeitou a configuração, confira em **Settings → Environment Variables** as variáveis disponíveis para **Production** ou **Preview**: `JWT_SECRET` com pelo menos 32 caracteres e `DATABASE_URL` com `sslmode=verify-full` ou `verify-ca` uma única vez. `DEBUG` deve ser `false`. A Vercel fornece `VERCEL` e `VERCEL_ENV` quando o acesso às variáveis de sistema está habilitado. Após alterar variáveis, crie um novo deployment: o deployment anterior mantém a configuração antiga.
+
+O erro de inicialização informa os nomes das configurações incorretas sem mostrar seus valores. Não copie senhas, URLs de conexão nem tokens para issues ou logs. `/api/health` não consulta o banco, mas a aplicação exige a configuração segura antes de registrar qualquer rota. Para validar a conexão de fato, use `/api/health/ready` com autenticação. A URL de produção precisa da CA correta acessível à função para que o libpq verifique o certificado; a mera presença de `sslmode=verify-full` não confirma conectividade ou confiança no certificado. Revise o caminho `sslrootcert`, o empacotamento da CA e o certificado efetivamente apresentado pelo host do pooler.

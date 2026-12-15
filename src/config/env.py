@@ -1,8 +1,14 @@
 """Lê e valida as configurações do ambiente de execução."""
 
+import logging
+
 # O Pydantic lê variáveis de ambiente e valida a configuração antes do uso.
-from pydantic import model_validator
+from pydantic import ValidationError, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ConfiguracaoInvalida(ValueError):
+    """Identifica mensagens de validação fixas e seguras para os logs."""
 
 
 class Settings(BaseSettings):
@@ -84,51 +90,55 @@ class Settings(BaseSettings):
         # Na Vercel, a variável do ambiente implantado tem prioridade sobre APP_ENV.
         effective_env = (self.vercel_env or self.app_env).lower()
         if self.vercel and not self.vercel_env:
-            raise ValueError("VERCEL_ENV é obrigatório na Vercel")
+            raise ConfiguracaoInvalida("VERCEL_ENV é obrigatório na Vercel")
         if effective_env not in ("development", "preview", "production"):
-            raise ValueError("Ambiente inválido")
+            raise ConfiguracaoInvalida("APP_ENV ou VERCEL_ENV inválido")
         if (
             self.chat_processing_lease_seconds
             <= self.ai_timeout_seconds * (self.ai_max_retries + 1) + 10
         ):
-            raise ValueError(
+            raise ConfiguracaoInvalida(
                 "Prazo de processamento incompatível com os timeouts de IA"
             )
         if self.ai_timeout_seconds * (self.ai_max_retries + 1) > 45:
-            raise ValueError("Tempo total de IA excede o orçamento da função")
+            raise ConfiguracaoInvalida("Tempo total de IA excede o orçamento da função")
         if self.jwt_algorithm != "HS256":
-            raise ValueError("Somente HS256 é suportado")
+            raise ConfiguracaoInvalida("Somente HS256 é suportado")
         if "*" in self.origins:
-            raise ValueError("CORS universal não é permitido")
+            raise ConfiguracaoInvalida("CORS universal não é permitido")
         if self.chat_contact_stage not in ("before_ai", "after_ai"):
-            raise ValueError("CHAT_CONTACT_STAGE inválido")
+            raise ConfiguracaoInvalida("CHAT_CONTACT_STAGE inválido")
         if (
             not 1 <= self.chat_max_messages <= 8
             or self.chat_session_ttl_minutes <= 0
             or self.chat_processing_lease_seconds <= 0
         ):
-            raise ValueError("Limites de chat inválidos")
+            raise ConfiguracaoInvalida("Limites de chat inválidos")
         if (
             self.ai_max_retries < 0
             or self.ai_max_retries > 2
             or not 0 < self.ai_timeout_seconds <= 30
         ):
-            raise ValueError("Limites de IA inválidos")
+            raise ConfiguracaoInvalida("Limites de IA inválidos")
         # Só é possível habilitar a IA com chave, modelo e destino configurados.
         if self.ai_enabled and (
             not self.ai_api_key
             or not self.ai_model
             or not (self.ai_api_url or self.ai_api_base_url)
         ):
-            raise ValueError("Configuração de IA incompleta")
+            raise ConfiguracaoInvalida(
+                "AI_API_KEY, AI_MODEL e URL de IA são obrigatórios com AI_ENABLED=true"
+            )
         if self.ai_enabled:
             if not self.privacy_filter_enabled:
-                raise ValueError("Filtro de privacidade obrigatório")
+                raise ConfiguracaoInvalida(
+                    "PRIVACY_FILTER_ENABLED é obrigatório com IA ativa"
+                )
             if (
                 self.ai_provider != "openai_compatible"
                 or self.ai_response_format not in ("", "json_object")
             ):
-                raise ValueError("Provedor ou formato de IA inválido")
+                raise ConfiguracaoInvalida("Provedor ou formato de IA inválido")
             url = self.ai_api_url or self.ai_api_base_url
             parsed = urlparse(url)
             # A allowlist restringe os destinos HTTPS aceitos na configuração.
@@ -143,24 +153,84 @@ class Settings(BaseSettings):
                 or parsed.fragment
                 or parsed.hostname.lower() not in allowed
             ):
-                raise ValueError("URL de IA deve pertencer à allowlist HTTPS")
+                raise ConfiguracaoInvalida("URL de IA deve pertencer à allowlist HTTPS")
         if effective_env in ("production", "preview"):
             from urllib.parse import urlparse, parse_qs
 
-            if (
-                self.debug
-                or len(self.jwt_secret) < 32
-                or self.jwt_secret == "CHANGE-ME"
-                or not self.database_url
-            ):
-                raise ValueError("Configuração de ambiente insegura")
+            problemas = []
+            if self.debug:
+                problemas.append("DEBUG deve ser false em produção e preview")
+            if len(self.jwt_secret) < 32 or self.jwt_secret == "CHANGE-ME":
+                problemas.append("JWT_SECRET deve ter pelo menos 32 caracteres")
+            if not self.database_url:
+                problemas.append("DATABASE_URL é obrigatória em produção e preview")
+            if problemas:
+                raise ConfiguracaoInvalida("; ".join(problemas))
             # Em Preview e Production, exige TLS com verificação de certificado.
-            ssl = parse_qs(urlparse(self.database_url).query).get("sslmode", [""])[0]
-            if ssl not in ("verify-full", "verify-ca"):
-                raise ValueError("DATABASE_URL requer sslmode=verify-full ou verify-ca")
+            modos_ssl = parse_qs(
+                urlparse(self.database_url).query, keep_blank_values=True
+            ).get("sslmode", [])
+            if modos_ssl not in (["verify-full"], ["verify-ca"]):
+                raise ConfiguracaoInvalida(
+                    "DATABASE_URL requer um único sslmode=verify-full ou verify-ca"
+                )
             if self.ai_enabled and not self.privacy_filter_enabled:
-                raise ValueError("Filtro de privacidade obrigatório")
+                raise ConfiguracaoInvalida(
+                    "PRIVACY_FILTER_ENABLED é obrigatório com IA ativa"
+                )
         return self
 
 
-settings = Settings()
+# O canal próprio evita registrar o dicionário de configurações ou valores secretos.
+logger = logging.getLogger("humanize.inicializacao")
+if not logger.handlers:
+    logger.addHandler(logging.StreamHandler())
+logger.setLevel(logging.INFO)
+logger.propagate = False
+
+
+def carregar_settings():
+    """Valida a configuração inicial e registra apenas diagnósticos sem valores.
+
+    Returns:
+        Configuração validada para o processo atual.
+
+    Raises:
+        RuntimeError: Se alguma variável estiver ausente ou inválida.
+    """
+
+    try:
+        configuracao = Settings()
+    except ValidationError as exc:
+        # O erro completo do Pydantic pode conter valores de entrada e credenciais.
+        for erro in exc.errors(include_url=False):
+            causa = erro.get("ctx", {}).get("error")
+            if isinstance(causa, ConfiguracaoInvalida):
+                logger.error("Configuração inválida: %s", causa)
+            else:
+                local = erro.get("loc", ())
+                campo = (
+                    local[0] if local and local[0] in Settings.model_fields else None
+                )
+                if campo:
+                    logger.error("Variável %s possui valor inválido.", campo.upper())
+                else:
+                    logger.error(
+                        "Configuração inválida; revise as variáveis de ambiente."
+                    )
+        raise RuntimeError(
+            "Falha na validação da configuração; consulte os logs."
+        ) from None
+    except Exception as exc:
+        # Não registre str(exc): ela pode conter URLs e outros valores sensíveis.
+        logger.error("Falha ao carregar configuração (%s).", type(exc).__name__)
+        raise RuntimeError(
+            "Falha ao carregar configuração; consulte os logs."
+        ) from None
+
+    ambiente = (configuracao.vercel_env or configuracao.app_env).lower()
+    logger.info("Configuração validada para o ambiente %s.", ambiente)
+    return configuracao
+
+
+settings = carregar_settings()
