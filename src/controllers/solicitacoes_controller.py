@@ -53,3 +53,7 @@ def atualizar(sid, payload):
     if dados.get("status", "x") is None or dados.get("sob_medida", "x") is None:
         raise AppError("Valor inválido.", 422, "ALTERACAO_INVALIDA")
     return repo.atualizar(sid, dados)
+
+if __name__ == "__main__":
+    pass
+    
