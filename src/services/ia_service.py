@@ -4,37 +4,56 @@
 import asyncio
 import ipaddress
 import json
+import logging
 import socket
+import time
 from urllib.parse import urlparse
 import httpx
 from pydantic import BaseModel, Field, ConfigDict
-from typing import Literal
+from typing import Annotated, Literal
 from src.config.env import settings
 from src.utils.app_error import AppError
+
+logger = logging.getLogger("humanize.ia")
+# Habilita métricas no processo serverless sem ativar logs HTTP de payloads.
+logger.setLevel(
+    {
+        "DEBUG": logging.DEBUG,
+        "INFO": logging.INFO,
+        "WARNING": logging.WARNING,
+        "ERROR": logging.ERROR,
+        "CRITICAL": logging.CRITICAL,
+    }.get(settings.log_level.upper(), logging.INFO)
+)
+if not logger.hasHandlers():
+    logger.addHandler(logging.StreamHandler())
+Slug = Annotated[str, Field(min_length=1, max_length=150)]
+Pendencia = Annotated[str, Field(min_length=1, max_length=500)]
 
 
 # Os campos estruturados são validados antes de serem persistidos ou devolvidos.
 class Triagem(BaseModel):
     """Representa os dados técnicos estruturados retornados pelo provedor."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid", strict=True)
     resumo: str | None = Field(default=None, max_length=2000)
     necessidade: str | None = Field(default=None, max_length=1000)
     aplicacao: str | None = Field(default=None, max_length=150)
     produto_interesse: str | None = Field(default=None, max_length=150)
     produto_slug: str | None = Field(default=None, max_length=150)
-    produto_slugs: list[str] = Field(default_factory=list, max_length=20)
+    produto_slugs: list[Slug] = Field(default_factory=list, max_length=20)
     medidas_informadas: str | None = Field(default=None, max_length=500)
     local: str | None = Field(default=None, max_length=500)
     circulacao: Literal["pedestres", "veiculos", "outras", "desconhecida"] | None = None
     sob_medida: bool | None = None
-    informacoes_pendentes: list[str] = Field(default_factory=list, max_length=20)
+    informacoes_pendentes: list[Pendencia] = Field(default_factory=list, max_length=20)
     encaminhar_funcionario: bool = False
 
 
 class Resposta(BaseModel):
     """Representa a resposta conversacional e sua triagem estruturada."""
 
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
     resposta: str = Field(min_length=1, max_length=2000)
     triagem: Triagem
 
@@ -89,17 +108,18 @@ async def _post(url, headers, body, timeout):
         return await client.post(url, headers=headers, json=body)
 
 
-def consultar_ia(mensagens):
+def consultar_ia(mensagens, validar=None):
     """Consulta o provedor com tentativas limitadas e valida a resposta estruturada.
 
     Args:
         mensagens: Lista de mensagens técnicas enviadas ao provedor.
+        validar: Controle opcional de catálogo/privacidade; ValueError permite retry.
 
     Returns:
         Dicionário validado contendo resposta e triagem.
     """
 
-    if not settings.ai_enabled:
+    if not settings.ai_enabled or not settings.ai_api_key.strip():
         raise AppError(
             "IA indisponível. Solicite atendimento humano.", 503, "IA_INDISPONIVEL"
         )
@@ -111,8 +131,10 @@ def consultar_ia(mensagens):
         "model": settings.ai_model,
         "messages": mensagens,
         "temperature": settings.ai_temperature,
-        "max_tokens": settings.ai_max_tokens,
     }
+    # Preserva outros endpoints; Groq recomenda max_completion_tokens.
+    groq = urlparse(url).hostname == "api.groq.com"
+    body["max_completion_tokens" if groq else "max_tokens"] = settings.ai_max_tokens
     # O formato estruturado é enviado apenas quando configurado.
     if settings.ai_response_format:
         body["response_format"] = {"type": settings.ai_response_format}
@@ -121,22 +143,53 @@ def consultar_ia(mensagens):
         """Executa as tentativas HTTP e valida o JSON retornado pelo provedor."""
 
         # As tentativas são limitadas e não expõem o corpo bruto em caso de erro.
-        for _ in range(settings.ai_max_retries + 1):
+        for tentativa in range(settings.ai_max_retries + 1):
+            inicio = time.monotonic()
+            status = 0
+            sucesso = False
+            tokens = 0
             try:
-                r = await _post(
-                    url,
-                    {"Authorization": "Bearer " + settings.ai_api_key},
-                    body,
-                    settings.ai_timeout_seconds,
+                r = await asyncio.wait_for(
+                    _post(
+                        url,
+                        {"Authorization": "Bearer " + settings.ai_api_key},
+                        body,
+                        settings.ai_timeout_seconds,
+                    ),
+                    timeout=settings.ai_timeout_seconds,
                 )
+                status = r.status_code
                 r.raise_for_status()
-                content = r.json()["choices"][0]["message"]["content"].strip()
-                # Remove cercas Markdown antes de validar o JSON do provedor.
-                if content.startswith("```"):
-                    content = content.split("\n", 1)[1].rsplit("```", 1)[0].strip()
-                return Resposta.model_validate(json.loads(content)).model_dump()
+                envelope = r.json()
+                # Consumo de uma resposta inválida também deve aparecer nas métricas.
+                uso = (envelope.get("usage") or {}).get("total_tokens", 0)
+                tokens = uso if type(uso) is int and uso >= 0 else 0
+                choice = envelope["choices"][0]
+                if choice.get("finish_reason") not in (None, "stop"):
+                    raise ValueError("Resposta incompleta")
+                raw = json.loads(choice["message"]["content"].strip())
+                resultado = Resposta.model_validate(raw).model_dump()
+                if set(raw["triagem"]) != set(Triagem.model_fields):
+                    raise ValueError("Triagem incompleta")
+                if validar:
+                    resultado = validar(resultado)
+                sucesso = True
+                return resultado
+            except httpx.HTTPStatusError:
+                # Autenticação, modelo ausente e parâmetros inválidos não são repetidos.
+                if status not in (408, 429, 500, 502, 503, 504):
+                    break
+                if tentativa < settings.ai_max_retries:
+                    try:
+                        espera = max(0.0, float(r.headers.get("retry-after", "0.25")))
+                    except ValueError:
+                        espera = 0.25
+                    if espera > settings.ai_timeout_seconds:
+                        break
+                    await asyncio.sleep(espera)
             except (
                 httpx.HTTPError,
+                TimeoutError,
                 ValueError,
                 KeyError,
                 IndexError,
@@ -144,6 +197,16 @@ def consultar_ia(mensagens):
                 AttributeError,
             ):
                 pass
+            finally:
+                # Somente métricas; nunca payload, chave, URL ou erro bruto.
+                logger.info(
+                    "chamada_ia tentativa=%d status=%d sucesso=%s latencia_ms=%d tokens=%d",
+                    tentativa + 1,
+                    status,
+                    sucesso,
+                    int((time.monotonic() - inicio) * 1000),
+                    tokens,
+                )
         raise AppError(
             "IA indisponível. Solicite atendimento humano.", 503, "IA_INDISPONIVEL"
         )

@@ -56,9 +56,9 @@ Resultados de 15/12: **17 testes passaram** em PostgreSQL 17 local isolado, com 
 
 ## Adendo — auditoria V2 (15/12/2026)
 
-O quadro anterior preserva os 21 pontos e suas pendências; este adendo registra mudanças posteriores. As rotas HTTP foram reunidas em `src/routes.py`; o chat agora usa `chat_controller`, `chat_service` e `chat_repository`. A migration 004 acrescenta reservas, prazo e respostas idempotentes. A chamada HTTP é feita fora da conexão; uma reserva expirada pode ser recuperada e a resposta de uma tentativa anterior não é aplicada. O contato da sessão é usado como fonte de verdade e alterações exigem `PUT` explícito. Revalidação de dados técnicos e catálogo foi reforçada, mas a filtragem continua heurística e falível.
+O quadro anterior preserva os 21 pontos e suas pendências; este adendo registra mudanças posteriores. Em 15/12 foi recebido e incluído `database/catalogo.sql` (3 categorias, 4 aplicações e 20 produtos); sua aplicação e validação no banco de destino continuam pendentes. As rotas HTTP foram reunidas em `src/routes.py`; o chat agora usa `chat_controller`, `chat_service` e `chat_repository`. A migration 004 acrescenta reservas, prazo e respostas idempotentes. A chamada HTTP é feita fora da conexão; uma reserva expirada pode ser recuperada e a resposta de uma tentativa anterior não é aplicada. O contato da sessão é usado como fonte de verdade e alterações exigem `PUT` explícito. Revalidação de dados técnicos e catálogo foi reforçada, mas a filtragem continua heurística e falível.
 
-O repositório inclui configuração SQL de papel dedicado e políticas RLS, script de Supabase Cron a cada cinco minutos, `vercel.json`, exclusões em `.vercelignore`, detecção de `VERCEL_ENV` e allowlist HTTPS para IA. **Esses arquivos são preparação local:** cron e permissões não foram aplicados ao Supabase, os limites reais e a implantação na Vercel não foram verificados, e não há credenciais de Grok nem catálogo real. O acesso a IP encaminhado é opt-in e depende da topologia confiável documentada. A verificação local de dependências obteve wheels para manylinux/Python 3.13, mas não houve execução em Linux/WSL ou na Vercel.
+O repositório inclui configuração SQL de papel dedicado e políticas RLS, script de Supabase Cron a cada cinco minutos, `vercel.json`, exclusões em `.vercelignore`, detecção de `VERCEL_ENV` e allowlist HTTPS para IA. **Esses arquivos são preparação local:** cron e permissões não foram aplicados ao Supabase, os limites reais e a implantação na Vercel não foram verificados, e não há credenciais de Grok; o catálogo está no arquivo SQL local, ainda não aplicado ao banco de destino. O acesso a IP encaminhado é opt-in e depende da topologia confiável documentada. A verificação local de dependências obteve wheels para manylinux/Python 3.13, mas não houve execução em Linux/WSL ou na Vercel.
 
 No PostgreSQL 17 local isolado foram exercitados migrations, JSONB, concorrência, reserva interrompida, idempotência, oito mensagens, expiração e limpeza, reuso e divergência de contato, papel RLS, login e rate limit, importação idempotente com dados fictícios, painel, múltiplos produtos e WhatsApp. Na suíte final, 27 testes passaram e um aviso de depreciação do TestClient foi emitido; não houve testes ignorados nessa execução com PostgreSQL local. Migrations foram executadas duas vezes, e a resolução de wheels para manylinux/Python 3.13 foi verificada sem execução Linux. O teste de papel não substitui a verificação dos papéis e políticas efetivas do projeto Supabase. O filtro e a checagem DNS não eliminam todos os riscos de PII ou DNS rebinding. Não se considera o sistema pronto para produção até a revisão de privacidade, agendamento ativo e validações externas.
 
@@ -71,14 +71,14 @@ No PostgreSQL 17 local isolado foram exercitados migrations, JSONB, concorrênci
 |---|---|---|
 | 01 | dict_row e conexões curtas; retorno de dicionário testado no PostgreSQL local | Supavisor real |
 | 02 | Jsonb; leitura/gravação local | Supabase real |
-| 03 | catálogo, slugs e comparação; comparação simulada | formato e catálogo real |
-| 04 | importação idempotente com dados fictícios no banco local | arquivo externo e mapeamento real |
+| 03 | catálogo, slugs e comparação; comparação simulada | aplicar e validar o SQL no banco de destino |
+| 04 | importação idempotente com dados fictícios no banco local; SQL real versionado | executar e validar no banco de destino |
 | 05 | gravação transacional, validação e rollback testados localmente | Supabase real |
 | 06 | resumo/padrão humano e resumo ausente testados localmente | integração front-end |
 | 07 | estados e oito mensagens testados localmente | integração front-end |
 | 08 | resposta estruturada, timeout e resposta inválida simulados | Grok e contrato do provedor |
 | 09 | reserva, concorrência, idempotência e recuperação testadas localmente | carga e ambiente Vercel/Supavisor |
-| 10 | múltiplos slugs ativos e inválidos testados localmente | catálogo real |
+| 10 | múltiplos slugs ativos e inválidos testados localmente | exercitar com o SQL real no banco de destino |
 | 11 | booleano estrito e registro de consentimento testados | aprovação do texto e operação real |
 | 12 | idempotência e limitador persistente implementados; idempotência exercitada no fluxo local | abuso distribuído e ambiente real |
 | 13 | PATCH e status testados localmente | Supabase e painel reais |

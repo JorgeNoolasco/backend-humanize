@@ -90,10 +90,52 @@ def buscar_produto(ref):
     return rows[0] if rows else None
 
 
-def resumo_catalogo():
-    """Disponibiliza os produtos ativos para montar o contexto da IA."""
+def resumo_catalogo(termos=None, limite=6):
+    """Recupera candidatos ativos em uma consulta parametrizada, sem cache.
 
-    return listar_produtos()
+    Nome/aplicação têm peso maior que descrição/especificações. A normalização
+    usa funções nativas do PostgreSQL, sem exigir a extensão unaccent. Os termos
+    nunca viram SQL; strpos também não interpreta curingas fornecidos pelo cliente.
+    Sem termos, devolve uma visão compacta de até 20 produtos do MVP.
+    """
+
+    termos = list(dict.fromkeys(termos or []))[:32]
+    # Projeção explícita: imagens, datas e outros campos administrativos não saem.
+    base = """SELECT p.id,p.slug,p.nome,p.descricao,p.resumo_card,p.ativo,
+        p.volume_l,p.capacidade,p.medidas,p.tamanhos,p.opcoes,p.especificacoes,
+        c.nome AS categoria,c.slug AS categoria_slug,
+        COALESCE((SELECT jsonb_agg(jsonb_build_object('slug',a.slug,'nome',a.nome))
+          FROM produto_aplicacoes pa JOIN aplicacoes a ON a.id=pa.aplicacao_id
+          WHERE pa.produto_id=p.id AND a.ativo), '[]'::jsonb) AS aplicacoes
+        FROM produtos p LEFT JOIN categorias c ON c.id=p.categoria_id AND c.ativo
+        WHERE p.ativo"""
+
+    def normalizar_sql(expressao):
+        # A expressão vem apenas das constantes abaixo, nunca de dados externos.
+        return (
+            "regexp_replace(translate(lower(" + expressao + "),"
+            "'áàâãäéèêëíìîïóòôõöúùûüçÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇ',"
+            "'aaaaaeeeeiiiiooooouuuucaaaaaeeeeiiiiooooouuuuc'),"
+            "'[^a-z0-9]+',' ','g')"
+        )
+
+    nome = normalizar_sql("concat_ws(' ',nome,slug)")
+    aplicacao = normalizar_sql("concat_ws(' ',categoria,aplicacoes::text)")
+    detalhes = normalizar_sql(
+        "concat_ws(' ',descricao,resumo_card,especificacoes::text,"
+        "medidas::text,tamanhos::text,opcoes::text,capacidade::text,volume_l::text)"
+    )
+    sql = (
+        "WITH catalogo AS (" + base + "), pontuado AS (SELECT catalogo.*, "
+        "COALESCE((SELECT sum("
+        f"CASE WHEN strpos({nome},termo)>0 THEN 4 ELSE 0 END + "
+        f"CASE WHEN strpos({aplicacao},termo)>0 THEN 3 ELSE 0 END + "
+        f"CASE WHEN strpos({detalhes},termo)>0 THEN 1 ELSE 0 END"
+        ") FROM unnest(%s::text[]) AS termos(termo)),0) AS relevancia FROM catalogo) "
+        "SELECT * FROM pontuado WHERE cardinality(%s::text[])=0 OR relevancia>0 "
+        "ORDER BY relevancia DESC,nome,id LIMIT %s"
+    )
+    return _buscar(sql, (termos, termos, min(max(limite, 1), 20) if termos else 20))
 
 
 def aplicacao_ativa(conn, slug):

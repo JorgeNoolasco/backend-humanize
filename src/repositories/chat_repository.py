@@ -55,27 +55,26 @@ def etapa_inicial():
 
 
 def criar():
-    """Cria uma sessão com token aleatório e prazo de expiração.
+    """Cria uma sessão pendente de consentimento e prazo de expiração.
 
     Returns:
-        UUID da sessão, credencial em texto e etapa inicial.
+        UUID da sessão e credencial em texto.
     """
 
     # O UUID identifica a sessão e o token aleatório autentica o cliente.
     sid = str(uuid.uuid4())
     token = secrets.token_urlsafe(32)
-    etapa = etapa_inicial()
     with get_db() as conn:
         conn.execute(
             """INSERT INTO sessoes_chat(id,token_hash,etapa,expira_em)
-            VALUES(%s,%s,%s,now()+(%s * interval '1 minute'))""",
-            (sid, _hash(token), etapa, settings.chat_session_ttl_minutes),
+            VALUES(%s,%s,'aviso_privacidade',now()+(%s * interval '1 minute'))""",
+            (sid, _hash(token), settings.chat_session_ttl_minutes),
         )
-    return sid, token, etapa
+    return sid, token
 
 
 def consentir(sid, token, aceita):
-    """Desbloqueia uma sessão legada ou a remove em caso de recusa.
+    """Registra consentimento ou remove a sessão em caso de recusa.
 
     Args:
         sid: Identificador da sessão de chat.
@@ -97,7 +96,10 @@ def consentir(sid, token, aceita):
             conn.execute("DELETE FROM sessoes_chat WHERE id::text=%s", (sid,))
             return "expirado"
         etapa = etapa_inicial()
-        conn.execute("UPDATE sessoes_chat SET etapa=%s WHERE id::text=%s", (etapa, sid))
+        conn.execute(
+            "UPDATE sessoes_chat SET etapa=%s,consentimento_em=now(),aviso_versao=%s WHERE id=%s",
+            (etapa, settings.privacy_notice_version, s["id"]),
+        )
         return etapa
 
 

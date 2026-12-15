@@ -7,6 +7,24 @@ from src.utils.app_error import AppError
 from src.repositories import catalogo_repository as catalogo
 
 
+def acumular_triagem(anterior, atual):
+    """Preserva fatos omitidos; valores novos substituem os antigos sem concatenar."""
+    anterior = Triagem.model_validate(anterior or {}).model_dump()
+    atual = Triagem.model_validate(atual).model_dump()
+    for campo in (
+        "resumo",
+        "necessidade",
+        "medidas_informadas",
+        "local",
+        "circulacao",
+        "sob_medida",
+    ):
+        if atual[campo] is None:
+            atual[campo] = anterior[campo]
+    # Referências de catálogo não são herdadas: precisam existir no RAG desta rodada.
+    return atual
+
+
 def validar_triagem(conn, raw, dados_conhecidos=None):
     """Valida a triagem, filtra seus textos e confere os slugs ativos.
 

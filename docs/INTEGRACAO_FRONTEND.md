@@ -1,19 +1,27 @@
 # Integração com o front-end
 
-## Humanize
+O repositório contém o backend; o front-end deve acompanhar os estados retornados pela API. Consulte `CONTRATO_API.md` e o OpenAPI em `/docs` para os modelos completos.
 
-Com `CHAT_CONTACT_STAGE=before_ai`, o fluxo é **Contato → Conversa → Análise → Enviado**. Crie a sessão com `POST /api/chat/sessoes` e mostre um formulário curto de nome e telefone antes de abrir o chat. Exiba junto aos campos o aviso acordado.
+## Fluxo do cliente
 
-> Usamos apenas nome e telefone, para a equipe responder você. A conversa com a IA não fica guardada, só o resumo.
+1. Crie uma sessão com `POST /api/chat/sessoes`. Guarde `sessao_token` em armazenamento protegido e envie `X-Session-Token` nas operações da sessão; nunca coloque o token na URL.
+2. A primeira etapa é `aviso_privacidade`. Mostre o aviso retornado e envie `POST /api/chat/sessoes/{id}/consentimento` com `{"consentimento":true}`. Se a pessoa recusar, envie `false`; a sessão será encerrada e removida.
+3. Com `CHAT_CONTACT_STAGE=before_ai`, a etapa seguinte é `coleta_dados`: envie nome e telefone para `POST /api/chat/sessoes/{id}/contato` antes de abrir a conversa. Com `after_ai`, a conversa começa após o consentimento e o contato pode ser registrado depois do encaminhamento humano.
+4. Em `conversa`, envie a descrição da obra a `POST /api/chat/sessoes/{id}/mensagens`. Use `etapa`, `conversa_finalizada` e `mensagens_restantes` recebidos do servidor para atualizar a interface. Não presuma que a conversa sempre termina na oitava mensagem.
+5. Gere uma `Idempotency-Key` ASCII de 16 a 128 caracteres por mensagem e preserve a mesma chave e o mesmo corpo ao reenviar. `409 CHAT_OCUPADO` indica processamento em andamento. Uma resposta tardia não deve substituir um encaminhamento já concluído.
+6. Se a pessoa pedir atendimento humano ou a IA ficar indisponível, use `POST /api/chat/sessoes/{id}/encaminhar`. Para corrigir contato já informado, use `PUT /api/chat/sessoes/{id}/contato`.
+7. Finalize somente após a confirmação do cliente com `POST /api/solicitacoes`, enviando `sessao_id`, `sessao_token`, `consentimento_dados: true` e uma `Idempotency-Key` própria do envio. O backend reutiliza o contato da sessão e remove a sessão após a gravação. Para um pedido direto sem sessão, envie nome, telefone e consentimento verdadeiro.
 
-Envie o formulário a `POST /api/chat/sessoes/{id}/contato` e use `X-Session-Token` nas operações do chat. As mensagens enviadas à IA devem conter a descrição da obra. O servidor filtra padrões pessoais do texto e mantém o contato da sessão fora do contexto da IA.
+Mostre erros `422 VALIDACAO_INVALIDA` usando `erro.campos`; ofereça uma mensagem adequada para `500 ERRO_INTERNO`. Falhas da IA (`503 IA_INDISPONIVEL`) e falhas transitórias do PostgreSQL (`503 BANCO_INDISPONIVEL`) mantêm o contato disponível para encaminhamento. A solicitação só aparece no painel depois do POST final. Sessões abandonadas expiram e são removidas pela limpeza agendada.
 
-Use `etapa` e `mensagens_restantes` da resposta para avançar a interface. Gere uma `Idempotency-Key` por mensagem e preserve a mesma chave e o mesmo corpo ao reenviar. A resposta `409 CHAT_OCUPADO` indica processamento em andamento. Renderize a resposta da IA como texto. Se a IA falhar, use `POST /api/chat/sessoes/{id}/encaminhar` e siga para o envio humano com o contato já informado. Para corrigir os dados, use `PUT /api/chat/sessoes/{id}/contato`.
+## Groq e recuperação contextual
 
-Finalize com `POST /api/solicitacoes`, enviando `sessao_id`, `sessao_token` e uma `Idempotency-Key` própria para o envio. A solicitação só aparece no painel após esse POST. Se o cliente abandonar a sessão, o contato permanece temporário até a limpeza. Trate `422 VALIDACAO_INVALIDA` usando `erro.campos` e exiba uma mensagem própria para `500 ERRO_INTERNO`.
+A integração Groq/RAG preserva as rotas e campos públicos. A resposta pode avançar para `analise` antes do limite quando o encaminhamento, o resumo e a necessidade atendem aos critérios do servidor. Um pedido explícito de humano pode ir para `contato` sem chamada à IA. O front-end deve continuar exigindo a confirmação do cliente antes do POST de solicitação.
+
+Renderize respostas da IA como texto, nunca como HTML. O servidor filtra dados pessoais conhecidos e consulta o catálogo atual a cada mensagem; não envie contato ao provedor. O filtro é heurístico e não garante identificar toda informação pessoal.
 
 ## Catálogo e painel
 
-Consuma `/api/catalogo` nas telas Início, Produtos, Detalhe e Comparar. Resolva os caminhos `assets/img/produtos/...` no front-end e mantenha o selo “Padrão COPASA” das caixas sifonadas na interface. Dimensão e peso são `medida_cm` e `peso_aprox_kg`. A gestão dos produtos usa `/api/admin/produtos`, incluindo a alteração de visibilidade.
+Consuma `/api/catalogo` nas telas Início, Produtos, Detalhe e Comparar. Resolva os caminhos `assets/img/produtos/...` no front-end e mantenha o selo “Padrão COPASA” das caixas sifonadas. Dimensão e peso são `medida_cm` e `peso_aprox_kg`; a gestão usa `/api/admin/produtos`, incluindo alteração de visibilidade.
 
-Leia `sob_medida` de `GET /api/solicitacoes` para exibir e filtrar a coluna. Use `em_atendimento` para o rótulo “Em atendimento” e para a contagem. O detalhe fornece os dados do cliente em `contato`, a decisão humana em `atendimento`, os produtos e as pendências em `relatorio`. Consulte `CONTRATO_API.md` para os nomes dos campos e as rotas administrativas.
+Consulte `GET /api/solicitacoes/contagem` e `GET /api/solicitacoes/{id}` com Bearer de funcionário. Use `em_atendimento` para o rótulo “Em atendimento” e para a contagem. O detalhe fornece dados em `contato`, decisão humana em `atendimento` e produtos e pendências em `relatorio`. Verifique `relatorio=null`, aplicação ou contato legado sem valor e telefone inválido antes de exibir ações. Para compatibilidade, os campos antigos continuam no topo; `relatorio.aplicacao` é um objeto e leitores do slug devem usar `relatorio.aplicacao_slug`. Apresente circulação com rótulo amigável e use os identificadores reais dos produtos retornados pelo backend. Leia `sob_medida` para exibir e filtrar a coluna.

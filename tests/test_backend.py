@@ -26,14 +26,16 @@ def test_health_and_legacy_chat():
     )
 
 
-def test_solicitacao_ignora_campo_legado_de_consentimento():
-    """Valida a mesma solicitação com ou sem o campo legado."""
+def test_consentimento_estrito():
+    """Rejeita consentimento ausente ou diferente de booleano verdadeiro."""
 
     base = {"nome_cliente": "Joana Silva", "telefone": "11999999999"}
-    dados = SolicitacaoInput(**base).model_dump()
-    assert dados == SolicitacaoInput(**base, consentimento_dados=True).model_dump()
-    assert "consentimento_dados" not in dados
-
+    for valor in (False, None, "true", 1):
+        with pytest.raises(ValidationError):
+            SolicitacaoInput(**base, consentimento_dados=valor)
+    with pytest.raises(ValidationError):
+        SolicitacaoInput(**base)
+    assert SolicitacaoInput(**base, consentimento_dados=True).consentimento_dados
 
 def test_privacidade_dados_conhecidos_e_medidas():
     """Verifica a filtragem de dados conhecidos e preservação de medidas."""
@@ -49,7 +51,8 @@ def test_privacidade_dados_conhecidos_e_medidas():
         and "123.456.789-01" not in msg
     )
     assert "50 x 60 cm" in msg
-    assert "Rua A, 123" not in filtrar("Meu endereço é Rua A, 123")
+    with pytest.raises(AppError):
+        filtrar("Meu endere\u00e7o \u00e9 Rua A, 123")
     contexto = "Sou o síndico. Moro em um condomínio com passagem de carros na rua."
     assert filtrar(contexto) == contexto
     contexto = "Canaleta na rua do condomínio, 30 cm de largura."
@@ -135,13 +138,20 @@ def test_provider_estruturado_e_timeout(monkeypatch):
             k: Argumentos nomeados recebidos pela função simulada.
         """
 
+        import json
+
         return httpx.Response(
             200,
             json={
                 "choices": [
                     {
                         "message": {
-                            "content": '```json\n{"resposta":"Olá","triagem":{}}\n```'
+                            "content": json.dumps(
+                                {
+                                    "resposta": "Olá",
+                                    "triagem": ia_service.Triagem().model_dump(),
+                                }
+                            )
                         }
                     }
                 ]
@@ -179,8 +189,8 @@ def test_dados_conhecidos_nao_chegam_ao_prompt(monkeypatch):
 
     monkeypatch.setattr(
         prompt_service,
-        "resumo_catalogo",
-        lambda: [{"slug": "caixa", "descricao": "Caixa instalada na rua"}],
+        "recuperar_contexto",
+        lambda *a: {"produtos": [{"slug": "caixa", "descricao": "Caixa instalada na rua"}]},
     )
     mensagem = filtrar(
         "Joana Silva, joana@example.com, (11) 99999-9999, preciso de uma caixa 50 x 60 cm",
@@ -194,7 +204,7 @@ def test_dados_conhecidos_nao_chegam_ao_prompt(monkeypatch):
     )
     assert "50 x 60 cm" in corpo
     assert "Caixa instalada na rua" in corpo
-    assert "ECOCAIXAS" in corpo
+    assert "ecocaixas" in corpo.casefold()
 
 
 def test_permissoes_de_admin():
@@ -297,6 +307,7 @@ def test_provedor_malformed_e_timeout_total(monkeypatch):
 
     monkeypatch.setattr(ia_service.settings, "ai_enabled", True)
     monkeypatch.setattr(ia_service.settings, "ai_model", "teste")
+    monkeypatch.setattr(ia_service.settings, "ai_api_key", "teste")
     monkeypatch.setattr(ia_service, "_url", lambda: "https://example.com")
 
     async def malformed(*a, **k):

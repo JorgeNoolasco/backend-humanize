@@ -5,6 +5,7 @@ import logging
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from psycopg import OperationalError, InterfaceError
 
 from src.utils.app_error import AppError
 
@@ -25,6 +26,20 @@ def registrar_erros(app):
     Args:
         app: Instância FastAPI que receberá os tratadores.
     """
+
+    @app.exception_handler(OperationalError)
+    @app.exception_handler(InterfaceError)
+    async def banco_indisponivel(request: Request, exc: Exception):
+        """Oculta credenciais/SQL e permite nova tentativa após falha transitória."""
+        return JSONResponse(
+            status_code=503,
+            content={
+                "erro": {
+                    "codigo": "BANCO_INDISPONIVEL",
+                    "mensagem": "Atendimento temporariamente indisponível. Tente novamente.",
+                }
+            },
+        )
 
     # Erros esperados preservam apenas a mensagem e o código públicos.
     @app.exception_handler(AppError)

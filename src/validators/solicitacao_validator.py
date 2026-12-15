@@ -7,6 +7,7 @@ from pydantic import (
     Field,
     EmailStr,
     StrictBool,
+    field_validator,
     StringConstraints,
     model_validator,
 )
@@ -44,8 +45,18 @@ class SolicitacaoInput(BaseModel):
     telefone: Telefone | None = None
     email: EmailStr | None = None
     mensagem_inicial: str | None = Field(default=None, max_length=3000)
+    consentimento_dados: StrictBool
     sessao_id: str | None = None
     sessao_token: str | None = None
+
+    @field_validator("consentimento_dados")
+    @classmethod
+    def consentimento_obrigatorio(cls, valor):
+        """Aceita apenas o consentimento booleano explícito."""
+
+        if valor is not True:
+            raise ValueError("Consentimento é obrigatório")
+        return valor
 
     @model_validator(mode="after")
     def contato_ou_sessao(self):

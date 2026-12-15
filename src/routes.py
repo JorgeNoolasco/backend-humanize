@@ -222,11 +222,11 @@ def criar_sessao(request: Request):
     return chat.criar()
 
 
-@api_router.post("/chat/sessoes/{sid}/consentimento", tags=["Chat"], deprecated=True)
+@api_router.post("/chat/sessoes/{sid}/consentimento", tags=["Chat"])
 def consentir(
     sid: str, payload: Consentimento, x_session_token: str | None = Header(default=None)
 ):
-    """Avança ou encerra uma sessão legada na etapa de aviso.
+    """Registra consentimento e avan?a ou encerra a sess?o na etapa de aviso.
 
     Args:
         sid: Identificador da sessão de chat.

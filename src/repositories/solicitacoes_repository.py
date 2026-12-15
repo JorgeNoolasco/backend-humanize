@@ -2,6 +2,7 @@
 
 from psycopg.types.json import Jsonb
 from src.config.db import get_db
+from src.config.env import settings
 from src.services.whatsapp_service import link_cliente, normalizar_telefone
 from src.services.triagem_service import validar_triagem
 from src.utils.app_error import AppError
@@ -51,6 +52,8 @@ def criar(d, key=None):
         # Sem sessão, a solicitação pode ser um pedido direto de atendimento humano.
         triagem = None
         produtos = []
+        consentimento_em = None
+        aviso_versao = settings.privacy_notice_version
         if d.get("sessao_id") or d.get("sessao_token"):
             if not (d.get("sessao_id") and d.get("sessao_token")):
                 raise AppError("Sessão inválida.", 401, "SESSAO_INVALIDA")
@@ -63,6 +66,10 @@ def criar(d, key=None):
             if not s or s["etapa"] not in ("analise", "contato"):
                 raise AppError(
                     "Sessão inválida ou não finalizada.", 401, "SESSAO_INVALIDA"
+                )
+            if s["consentimento_em"] is None:
+                raise AppError(
+                    "Consentimento necessário.", 422, "CONSENTIMENTO_OBRIGATORIO"
                 )
             # O contato da sessão é a fonte de verdade; o cliente não pode trocá-lo silenciosamente.
             contato = s["dados_contato"] or {}
@@ -91,6 +98,8 @@ def criar(d, key=None):
                             "CONTATO_DIVERGENTE",
                         )
                 d[campo] = original
+            consentimento_em = s["consentimento_em"]
+            aviso_versao = s["aviso_versao"] or settings.privacy_notice_version
             conhecidos = {
                 f"sessao_{k}": v for k, v in (s["dados_contato"] or {}).items()
             }
@@ -115,13 +124,16 @@ def criar(d, key=None):
             )
         # A solicitação, o relatório e as associações são gravados na mesma transação.
         row = conn.execute(
-            """INSERT INTO solicitacoes(nome_cliente,telefone,email,mensagem_inicial,idempotency_key,idempotency_digest)
-          VALUES (%s,%s,%s,%s,%s,%s) RETURNING id,nome_cliente,status,criado_em""",
+            """INSERT INTO solicitacoes(nome_cliente,telefone,email,mensagem_inicial,consentimento_dados,consentimento_em,aviso_privacidade_versao,idempotency_key,idempotency_digest)
+          VALUES (%s,%s,%s,%s,%s,COALESCE(%s,now()),%s,%s,%s) RETURNING id,nome_cliente,status,criado_em""",
             (
                 d["nome_cliente"],
                 d["telefone"],
                 d.get("email"),
                 mensagem,
+                d["consentimento_dados"],
+                consentimento_em,
+                aviso_versao,
                 key,
                 digest,
             ),

@@ -167,14 +167,13 @@ def test_fluxo_painel_com_postgres_e_ia_simulada(banco, monkeypatch):
         content = {
             "resposta": "Qual a profundidade?",
             "triagem": {
+                **ia_service.Triagem().model_dump(),
                 "resumo": "Ana Cliente precisa de drenagem, telefone (31) 99999-0014",
                 "necessidade": "Drenagem",
                 "aplicacao": "drenagem-teste",
                 "produto_slugs": [
                     "produto-a",
                     "produto-b",
-                    "oculto",
-                    "inventado",
                     "produto-a",
                 ],
                 "medidas_informadas": "40 cm",
@@ -190,6 +189,8 @@ def test_fluxo_painel_com_postgres_e_ia_simulada(banco, monkeypatch):
             json={"choices": [{"message": {"content": json.dumps(content)}}]},
         )
 
+    banco.execute("""INSERT INTO produto_aplicacoes(produto_id,aplicacao_id)
+        SELECT p.id,a.id FROM produtos p CROSS JOIN aplicacoes a WHERE p.ativo""")
     monkeypatch.setattr(ia_service, "_post", provider)
     client = TestClient(app, raise_server_exceptions=True)
     session = client.post("/api/chat/sessoes").json()
@@ -309,9 +310,9 @@ def test_fluxo_painel_com_postgres_e_ia_simulada(banco, monkeypatch):
         "Ana Cliente" not in report["resumo"] and "99999-0014" not in report["resumo"]
     )
     assert item["contato"]["link_whatsapp"] == "https://wa.me/5531999990014"
-    assert item["contato"]["consentimento_dados"] is False
-    assert item["contato"]["consentimento_em"] is None
-    assert item["contato"]["versao_aviso_privacidade"] is None
+    assert item["contato"]["consentimento_dados"] is True
+    assert item["contato"]["consentimento_em"] is not None
+    assert item["contato"]["versao_aviso_privacidade"] == "1.0"
     assert item["atendimento"]["sob_medida"] is None
     updated = client.patch(
         f"/api/solicitacoes/{solicitacao_id}",
@@ -562,7 +563,7 @@ def test_reserva_concorrencia_idempotencia_e_oito(banco, monkeypatch):
     calls = []
     monkeypatch.setattr(chat_service, "montar_prompt", lambda *a: [])
 
-    def provedor(messages):
+    def provedor(messages, **kwargs):
         """Bloqueia temporariamente e devolve uma resposta fictícia ao teste.
 
         Args:
@@ -665,7 +666,10 @@ def test_reserva_expirada_e_resposta_atrasada(banco, monkeypatch):
     monkeypatch.setattr(
         chat_service,
         "consultar_ia",
-        lambda p: {"resposta": "Obrigado", "triagem": {"necessidade": "Drenagem"}},
+        lambda p, **kw: {
+            "resposta": "Obrigado",
+            "triagem": {"necessidade": "Drenagem"},
+        },
     )
     result = chat_service.mensagem(sid, token, payload, "chave-repetida-123456")
     assert result["mensagens_restantes"] == 7
@@ -841,3 +845,93 @@ def test_importador_idempotente_dados_ficticios(banco, monkeypatch, tmp_path):
     assert banco.execute("SELECT especificacoes FROM produtos").fetchone()[
         "especificacoes"
     ] == {"teste": True}
+
+
+def test_rag_postgres_normalizacao_busca_e_atualizacao(banco, monkeypatch):
+    """Executa o SQL real com acentos, relações, dimensões e mudanças do catálogo."""
+    from psycopg.conninfo import make_conninfo
+    from src.config.env import settings
+    from src.services.retrieval_service import recuperar_contexto
+    from src.repositories.catalogo_repository import resumo_catalogo
+
+    schema = banco.execute("SELECT current_schema() AS nome").fetchone()["nome"]
+    monkeypatch.setattr(
+        settings,
+        "database_url",
+        make_conninfo(
+            os.environ["TEST_DATABASE_URL"], options="-c search_path=" + schema
+        ),
+    )
+    app = banco.execute(
+        "INSERT INTO aplicacoes(nome,slug) VALUES ('DRENAGEM PLUVIAL','pluvial') RETURNING id"
+    ).fetchone()["id"]
+    produto = banco.execute(
+        """INSERT INTO produtos(nome,slug,descricao,medidas)
+        VALUES ('CAIXA ÁGUA','agua','Produto fictício',%s) RETURNING id""",
+        (Jsonb({"largura_cm": 40}),),
+    ).fetchone()["id"]
+    banco.execute("INSERT INTO produto_aplicacoes VALUES (%s,%s)", (produto, app))
+    banco.execute(
+        "INSERT INTO produtos(nome,slug,ativo) VALUES ('Água oculta','oculto',false)"
+    )
+    assert resumo_catalogo(["agua"])[0]["slug"] == "agua"
+    assert resumo_catalogo(["40"])[0]["slug"] == "agua"
+    resultado = recuperar_contexto("Preciso escoar água da chuva")
+    assert [p["slug"] for p in resultado["produtos"]] == ["agua"]
+    assert resultado["produtos"][0]["aplicacoes"][0]["slug"] == "pluvial"
+    assert "imagem_url" not in resultado["produtos"][0]
+    assert resumo_catalogo(["inexistente"]) == []
+    assert resumo_catalogo(["' OR TRUE --"]) == []
+    banco.execute("UPDATE produtos SET nome='Produto revisado' WHERE id=%s", (produto,))
+    assert resumo_catalogo(["revisado"])[0]["nome"] == "Produto revisado"
+    banco.execute("UPDATE produtos SET ativo=false WHERE id=%s", (produto,))
+    assert recuperar_contexto("Drenagem")["sem_resultados"]
+    banco.execute("UPDATE produtos SET ativo=true WHERE id=%s", (produto,))
+    assert not recuperar_contexto("Drenagem")["sem_resultados"]
+    banco.execute("INSERT INTO produtos(nome,slug) VALUES ('Novo dreno','novo-dreno')")
+    assert resumo_catalogo(["novo"])[0]["slug"] == "novo-dreno"
+    assert len(resumo_catalogo()) == 2
+
+
+def test_sessoes_independentes_expiracao_e_consentimento(banco, monkeypatch):
+    """Confere isolamento de credenciais/contexto, TTL e etapa sem chamadas de IA."""
+    from psycopg.conninfo import make_conninfo
+    from src.config.env import settings
+    from src.repositories import chat_repository as repo
+    from src.utils.app_error import AppError
+
+    schema = banco.execute("SELECT current_schema() AS nome").fetchone()["nome"]
+    monkeypatch.setattr(
+        settings,
+        "database_url",
+        make_conninfo(
+            os.environ["TEST_DATABASE_URL"], options="-c search_path=" + schema
+        ),
+    )
+    a, ta = repo.criar()
+    b, tb = repo.criar()
+    with pytest.raises(AppError):
+        repo.reservar(a, ta, "chave-antes-consentimento", "Olá")
+    repo.consentir(a, ta, True)
+    repo.salvar_contato(
+        a, ta, {"nome_cliente": "Pessoa Fictícia", "telefone": "11999991234"}
+    )
+    banco.execute(
+        "UPDATE sessoes_chat SET triagem=%s WHERE id=%s",
+        (Jsonb({"necessidade": "Drenagem"}), a),
+    )
+    with pytest.raises(AppError):
+        repo.reservar(a, tb, "chave-credencial-divergente", "Olá")
+    assert (
+        banco.execute("SELECT triagem FROM sessoes_chat WHERE id=%s", (b,)).fetchone()[
+            "triagem"
+        ]
+        is None
+    )
+    banco.execute(
+        "UPDATE sessoes_chat SET expira_em=now()-interval '1 second' WHERE id=%s", (a,)
+    )
+    with pytest.raises(AppError) as erro:
+        repo.reservar(a, ta, "chave-sessao-expirada", "Olá")
+    assert erro.value.codigo == "SESSAO_INVALIDA"
+    assert repo.consentir(b, tb, False) == "expirado"

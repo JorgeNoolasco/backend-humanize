@@ -3,10 +3,16 @@
 import secrets
 from src.config.env import settings
 from src.repositories import chat_repository as repo
-from src.services.privacy_service import filtrar
-from src.services.ia_service import consultar_ia
+from src.services.privacy_service import filtrar, filtrar_estrutura
+from src.services.ia_service import consultar_ia, Triagem
 from src.services.prompt_service import montar_prompt
-from src.services.triagem_service import validar_triagem
+from src.services.triagem_service import validar_triagem, acumular_triagem
+from src.services.retrieval_service import recuperar_contexto
+from src.services.response_guard_service import (
+    validar_resposta,
+    pede_humano,
+    sem_mais_informacoes,
+)
 from src.utils.app_error import AppError
 
 
@@ -32,20 +38,21 @@ def estado(etapa, count=0, **kwargs):
 
 
 MENSAGEM_INICIAL = {
+    "aviso_privacidade": "Olá! Seus dados serão usados para atendimento comercial. Você concorda?",
     "coleta_dados": "Informe seu nome e telefone.",
     "conversa": "Conte como podemos ajudar com sua obra.",
 }
 
 
 def criar():
-    """Abre uma sessão na etapa configurada para a coleta do contato."""
+    """Abre uma sessão e apresenta o aviso inicial de privacidade."""
 
-    sid, token, etapa = repo.criar()
+    sid, token = repo.criar()
     return estado(
-        etapa,
+        "aviso_privacidade",
         sessao_id=sid,
         sessao_token=token,
-        mensagem=MENSAGEM_INICIAL[etapa],
+        mensagem=MENSAGEM_INICIAL["aviso_privacidade"],
     )
 
 
@@ -126,6 +133,26 @@ def mensagem(sid, token, payload, chave=None):
     try:
         # Mensagem e histórico são filtrados antes de montar o contexto da IA.
         texto = filtrar(payload.mensagem, s["dados_contato"])
+        # Pedidos diretos não dependem de IA nem de catálogo disponível.
+        if pede_humano(texto) or sem_mais_informacoes(texto):
+
+            def preparar_humano(conn, sessao):
+                """Mantém o relatório anterior sem atribuir um novo relatório à IA."""
+                triagem = sessao.get("triagem")
+                if triagem is not None:
+                    triagem, _ = validar_triagem(conn, triagem, sessao["dados_contato"])
+                    triagem["encaminhar_funcionario"] = True
+                count = sessao["mensagens_count"] + 1
+                final = estado(
+                    "contato",
+                    count,
+                    resposta="Podemos encaminhar para a equipe comercial. Confirme o envio para continuar.",
+                    triagem=triagem
+                    or Triagem(encaminhar_funcionario=True).model_dump(),
+                )
+                return final, sessao["contexto"], triagem, count
+
+            return repo.finalizar(sid, token, operacao, chave_hash, preparar_humano)
         historico = [
             {
                 "role": item["role"],
@@ -135,7 +162,16 @@ def mensagem(sid, token, payload, chave=None):
             if item.get("role") in ("user", "assistant")
         ]
         # A chamada ao provedor ocorre depois que a conexão da reserva foi encerrada.
-        resultado = consultar_ia(montar_prompt(texto, historico))
+        memoria = filtrar_estrutura(s.get("triagem") or {}, s["dados_contato"])
+        # Recupera o catálogo antes da chamada externa e valida a resposta contra ele.
+        contexto_catalogo = recuperar_contexto(texto, historico, memoria, s["dados_contato"])
+        prompt = montar_prompt(
+            texto, historico, s["dados_contato"], memoria, contexto_catalogo,
+            max(0, settings.chat_max_messages - s["mensagens_count"] - 1),
+        )
+        resultado = consultar_ia(
+            prompt, validar=lambda r: validar_resposta(r, contexto_catalogo, s["dados_contato"])
+        )
 
         # A resposta é revalidada em nova transação antes de alterar a sessão.
         def preparar(conn, sessao):
@@ -146,17 +182,24 @@ def mensagem(sid, token, payload, chave=None):
                 sessao: Dados persistidos da sessão em processamento.
             """
 
-            triagem, _ = validar_triagem(
-                conn, resultado["triagem"], sessao["dados_contato"]
-            )
+            acumulada = acumular_triagem(sessao.get("triagem"), resultado["triagem"])
+            triagem, _ = validar_triagem(conn, acumulada, sessao["dados_contato"])
+            # Uma ocultação/desativação durante o HTTP invalida a resposta inteira.
+            if set(triagem["produto_slugs"]) != set(
+                acumulada.get("produto_slugs") or []
+            ) or triagem["aplicacao"] != acumulada.get("aplicacao"):
+                raise AppError(
+                    "O catálogo mudou. Tente novamente ou solicite atendimento humano.",
+                    503,
+                    "IA_INDISPONIVEL",
+                )
             resposta = filtrar(resultado["resposta"], sessao["dados_contato"])
             count = sessao["mensagens_count"] + 1
-            # A finalização antecipada só ocorre com a opção habilitada e dados mínimos.
+            # Pendências humanas não impedem concluir a triagem; o cliente confirma depois.
             completa = bool(
                 triagem["encaminhar_funcionario"]
                 and triagem["resumo"]
                 and triagem["necessidade"]
-                and not triagem["informacoes_pendentes"]
             )
             etapa = (
                 "analise"
@@ -165,10 +208,13 @@ def mensagem(sid, token, payload, chave=None):
                 else "conversa"
             )
             final = estado(etapa, count, resposta=resposta, triagem=triagem)
-            contexto = sessao["contexto"] + [
-                {"role": "user", "content": texto},
-                {"role": "assistant", "content": resposta},
-            ]
+            contexto = (
+                sessao["contexto"]
+                + [
+                    {"role": "user", "content": texto},
+                    {"role": "assistant", "content": resposta},
+                ]
+            )[-6:]
             return final, contexto, triagem, count
 
         return repo.finalizar(sid, token, operacao, chave_hash, preparar)

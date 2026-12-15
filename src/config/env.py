@@ -88,7 +88,7 @@ class Settings(BaseSettings):
     # Os limites e prazos de sessão são configuráveis dentro das regras de validação.
     chat_max_messages: int = 8
     chat_processing_lease_seconds: int = 90
-    chat_early_handoff_enabled: bool = False
+    chat_early_handoff_enabled: bool = True
     chat_session_ttl_minutes: int = 30
     chat_rate_limit_per_hour: int = 30
     login_rate_limit_per_hour: int = 30
@@ -97,6 +97,7 @@ class Settings(BaseSettings):
     chat_contact_stage: str = "before_ai"
     # A integração de IA exige o filtro de privacidade.
     privacy_filter_enabled: bool = True
+    privacy_notice_version: str = "1.0"
     # A integração da empresa é opcional e separada do contato com o cliente.
     whatsapp_number: str = ""
     whatsapp_empresa_enabled: bool = False
@@ -152,6 +153,8 @@ class Settings(BaseSettings):
             raise ConfiguracaoInvalida("CORS universal não é permitido")
         if self.chat_contact_stage not in ("before_ai", "after_ai"):
             raise ConfiguracaoInvalida("CHAT_CONTACT_STAGE inválido")
+        if not self.privacy_notice_version.strip() or len(self.privacy_notice_version) > 32:
+            raise ConfiguracaoInvalida("PRIVACY_NOTICE_VERSION inválida")
         if (
             not 1 <= self.chat_max_messages <= 8
             or self.chat_session_ttl_minutes <= 0
@@ -164,9 +167,12 @@ class Settings(BaseSettings):
             or not 0 < self.ai_timeout_seconds <= 30
         ):
             raise ConfiguracaoInvalida("Limites de IA inválidos")
+        if not 1 <= self.ai_max_tokens <= 8192 or not 0 <= self.ai_temperature <= 2:
+            raise ConfiguracaoInvalida("AI_MAX_TOKENS ou AI_TEMPERATURE inválido")
         # Só é possível habilitar a IA com chave, modelo e destino configurados.
         if self.ai_enabled and (
-            not self.ai_api_key
+            not self.ai_api_key.strip()
+            or self.ai_api_key.strip() == "SUA_CHAVE_DA_GROQ"
             or not self.ai_model
             or not (self.ai_api_url or self.ai_api_base_url)
         ):
