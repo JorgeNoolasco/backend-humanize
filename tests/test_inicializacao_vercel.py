@@ -69,6 +69,7 @@ with TestClient(main.app) as client:
     resposta = client.get("/api/health")
     assert resposta.status_code == 200
     assert resposta.json() == {"status": "ok"}
+    assert client.get("/api/health/ready").status_code == 401
     resposta = client.post("/api/auth/login", json={"email": "teste@example.com", "senha": "exemplo123"})
     assert resposta.status_code == 200
     assert resposta.json() == {"email": "teste@example.com"}
@@ -79,6 +80,33 @@ with TestClient(main.app) as client:
     assert "ambiente production" in resultado.stderr
     assert SENHA_EXEMPLO not in resultado.stderr
     assert "senha-ficticia-nao-deve-aparecer" not in resultado.stderr
+
+
+def test_vercel_aceita_urls_do_neon_com_tls_verificado(tmp_path):
+    """Valida a inicialização com URLs Neon direta e com pool de conexões."""
+
+    resultado = executar_inicializacao(
+        tmp_path,
+        {
+            "DATABASE_URL": "postgresql://usuario:a%40b@ep-teste-pooler.neon.tech/banco?sslmode=require&channel_binding=require",
+            "DATABASE_URL_UNPOOLED": "postgresql://usuario:a%40b@ep-teste.neon.tech/banco?sslmode=verify-full&sslrootcert=%2Fca.crt",
+        },
+        """
+import main
+from psycopg.conninfo import conninfo_to_dict
+from src.config.env import settings
+
+pool = conninfo_to_dict(settings.database_url)
+assert pool["sslmode"] == "verify-full"
+assert pool["sslrootcert"] == "system"
+assert pool["channel_binding"] == "require"
+assert pool["password"] == "a@b"
+direta = conninfo_to_dict(settings.database_url_unpooled)
+assert direta["sslmode"] == "verify-full"
+assert direta["sslrootcert"] == "/ca.crt"
+""",
+    )
+    assert resultado.returncode == 0, resultado.stderr
 
 
 @pytest.mark.parametrize(
@@ -92,6 +120,12 @@ with TestClient(main.app) as client:
         ({"DATABASE_URL": "postgresql://localhost/db?sslmode=require"}, "sslmode"),
         ({"DATABASE_URL": URL_EXEMPLO + "&sslmode=disable"}, "sslmode"),
         ({"DATABASE_URL": URL_EXEMPLO + "&sslmode="}, "sslmode"),
+        (
+            {
+                "DATABASE_URL": "postgresql://usuario@ep-teste.neon.tech/db?sslmode=require&host=localhost"
+            },
+            "destino alternativo",
+        ),
     ],
 )
 def test_configuracao_invalida_falha_com_log_seguro(tmp_path, alteracoes, diagnostico):
