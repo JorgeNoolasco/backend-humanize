@@ -2,6 +2,7 @@
 
 # O hash protege os valores de token e de chave usados nas consultas.
 import hashlib
+import logging
 import secrets
 import uuid
 
@@ -10,6 +11,8 @@ from psycopg.types.json import Jsonb
 from src.config.db import get_db
 from src.config.env import settings
 from src.utils.app_error import AppError
+
+logger = logging.getLogger(__name__)
 
 
 def _hash(value):
@@ -124,12 +127,20 @@ def salvar_contato(sid, token, dados, editar=False):
         # Impede alterar o contato enquanto uma resposta de IA está sendo preparada.
         if s["processando"]:
             raise AppError("Aguarde o processamento da mensagem.", 409, "CHAT_OCUPADO")
-        permitidas = (
-            ("conversa", "analise", "contato")
-            if editar
-            else ("coleta_dados", "contato")
-        )
+        if editar:
+            permitidas = ("conversa", "analise", "contato")
+        elif settings.chat_contact_stage == "before_ai":
+            permitidas = ("coleta_dados", "contato")
+        else:
+            # In after_ai mode, POST contact is allowed after human handoff only.
+            permitidas = ("contato",)
         if s["etapa"] not in permitidas:
+            logger.warning(
+                "chat_stage_rejected operation=%s current=%s expected=%s",
+                "corrigir_contato" if editar else "registrar_contato",
+                s["etapa"],
+                ",".join(permitidas),
+            )
             raise AppError("Etapa inválida.", 409, "ETAPA_INVALIDA")
         etapa = "conversa" if s["etapa"] == "coleta_dados" else s["etapa"]
         conn.execute(

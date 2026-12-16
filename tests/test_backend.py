@@ -253,7 +253,11 @@ def test_rotas_centralizadas_e_legadas():
         "/api/admin/produtos",
     }
     assert expected.issubset(app.openapi()["paths"])
-    assert "put" in app.openapi()["paths"]["/api/chat/sessoes/{sid}/contato"]
+    schema = app.openapi()["paths"]
+    assert "put" in schema["/api/chat/sessoes/{sid}/contato"]
+    consent = schema["/api/chat/sessoes/{sid}/consentimento"]["post"]
+    assert "antes de enviar contato ou mensagens" in consent["description"]
+    assert "before_ai" in schema["/api/chat/sessoes/{sid}/contato"]["post"]["description"]
 
 
 def test_vercel_ambiente_nao_pode_ser_falsamente_development():
@@ -347,6 +351,240 @@ def test_provedor_malformed_e_timeout_total(monkeypatch):
     assert exc.value.status == 503
 
 
+def test_fluxo_completo_de_coleta_de_contato_sem_chamar_ia(monkeypatch):
+    """Cria sessão, registra consentimento, valida contato e avança para conversa."""
+
+    from src import routes
+    from src.config.env import settings
+    from src.repositories import chat_repository
+    from src.services import chat_service
+    from src.services.whatsapp_service import normalizar_telefone
+
+    estado = {"etapa": "aviso_privacidade", "contato": None}
+    chamadas_ia = []
+    monkeypatch.setattr(settings, "chat_contact_stage", "before_ai")
+    monkeypatch.setattr(routes, "limitar", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        chat_repository, "criar", lambda: ("sessao-teste", "token-teste")
+    )
+
+    def consentir(sid, token, aceito):
+        assert (sid, token, aceito) == ("sessao-teste", "token-teste", True)
+        estado["etapa"] = "coleta_dados"
+        return estado["etapa"]
+
+    def salvar_contato(sid, token, dados, editar=False):
+        assert (sid, token, editar) == ("sessao-teste", "token-teste", False)
+        if estado["etapa"] not in ("coleta_dados", "contato"):
+            raise AppError("Etapa inv?lida.", 409, "ETAPA_INVALIDA")
+        estado["contato"] = dados
+        estado["etapa"] = "conversa"
+        return estado["etapa"], 0
+
+    monkeypatch.setattr(chat_repository, "consentir", consentir)
+    monkeypatch.setattr(chat_repository, "salvar_contato", salvar_contato)
+    monkeypatch.setattr(
+        chat_service, "consultar_ia", lambda *args, **kwargs: chamadas_ia.append(args)
+    )
+
+    sessao = client.post("/api/chat/sessoes")
+    assert sessao.status_code == 200, sessao.text
+    dados_sessao = sessao.json()
+    assert dados_sessao["etapa"] == "aviso_privacidade"
+    sid = dados_sessao["sessao_id"]
+    headers = {"X-Session-Token": dados_sessao["sessao_token"]}
+
+    # The frontend contract requires accepting the privacy notice first.
+    contato_antes_do_aceite = client.post(
+        f"/api/chat/sessoes/{sid}/contato",
+        headers=headers,
+        json={"nome_cliente": "Maria Cliente", "telefone": "(11) 99999-1234"},
+    )
+    assert contato_antes_do_aceite.status_code == 409
+    assert contato_antes_do_aceite.json()["erro"]["codigo"] == "ETAPA_INVALIDA"
+    assert estado["etapa"] == "aviso_privacidade"
+    assert estado["contato"] is None
+
+    aceite = client.post(
+        f"/api/chat/sessoes/{sid}/consentimento",
+        headers=headers,
+        json={"consentimento": True},
+    )
+    assert aceite.status_code == 200, aceite.text
+    assert aceite.json()["etapa"] == "coleta_dados"
+
+    invalido = client.post(
+        f"/api/chat/sessoes/{sid}/contato",
+        headers=headers,
+        json={"nome_cliente": "Maria Cliente", "telefone": "11111111111"},
+    )
+    assert invalido.status_code == 422
+    assert invalido.json()["erro"]["campos"] == ["telefone"]
+    assert estado["contato"] is None
+
+    contato = client.post(
+        f"/api/chat/sessoes/{sid}/contato",
+        headers=headers,
+        json={"nome_cliente": "Maria Cliente", "telefone": "(11) 99999-1234"},
+    )
+    assert contato.status_code == 200, contato.text
+    assert contato.json()["etapa"] == "conversa"
+    assert estado["contato"]["nome_cliente"] == "Maria Cliente"
+    assert estado["contato"]["telefone"] == "(11) 99999-1234"
+    assert normalizar_telefone(estado["contato"]["telefone"]) == "5511999991234"
+    assert chamadas_ia == []
+
+
+from contextlib import contextmanager
+
+
+@contextmanager
+def _contexto_db_sem_uso():
+    yield object()
+
+
+def test_fluxo_after_ai_preserva_consentimento_e_exige_encaminhamento(monkeypatch):
+    """After consent, conversation starts; contact POST is accepted after handoff."""
+    from src import routes
+    from src.config.env import settings
+    from src.repositories import chat_repository
+
+    state = {"etapa": "aviso_privacidade", "contato": None}
+    monkeypatch.setattr(settings, "chat_contact_stage", "after_ai")
+    monkeypatch.setattr(routes, "limitar", lambda *args, **kwargs: None)
+    monkeypatch.setattr(chat_repository, "criar", lambda: ("after-ai-session", "secret"))
+
+    def accept(sid, token, payload):
+        assert payload is True
+        state["etapa"] = "conversa"
+        return state["etapa"]
+
+    def handoff(sid, token):
+        state["etapa"] = "contato"
+        return 0
+
+    def save_contact(sid, token, data, editar=False):
+        if state["etapa"] != "contato":
+            raise AppError("Etapa invalida.", 409, "ETAPA_INVALIDA")
+        state["contato"] = data
+        return state["etapa"], 0
+
+    monkeypatch.setattr(chat_repository, "consentir", accept)
+    monkeypatch.setattr(chat_repository, "encaminhar", handoff)
+    monkeypatch.setattr(chat_repository, "salvar_contato", save_contact)
+
+    session = client.post("/api/chat/sessoes").json()
+    headers = {"X-Session-Token": session["sessao_token"]}
+    accepted = client.post(
+        f"/api/chat/sessoes/{session['sessao_id']}/consentimento",
+        headers=headers,
+        json={"consentimento": True},
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["etapa"] == "conversa"
+    rejected = client.post(
+        f"/api/chat/sessoes/{session['sessao_id']}/contato",
+        headers=headers,
+        json={"nome_cliente": "Cliente Teste", "telefone": "31999990000"},
+    )
+    assert rejected.status_code == 409
+    assert rejected.json()["erro"]["codigo"] == "ETAPA_INVALIDA"
+    forwarded = client.post(
+        f"/api/chat/sessoes/{session['sessao_id']}/encaminhar", headers=headers
+    )
+    assert forwarded.status_code == 200
+    accepted_contact = client.post(
+        f"/api/chat/sessoes/{session['sessao_id']}/contato",
+        headers=headers,
+        json={"nome_cliente": "Cliente Teste", "telefone": "31999990000"},
+    )
+    assert accepted_contact.status_code == 200
+    assert accepted_contact.json()["etapa"] == "contato"
+    assert state["contato"]["telefone"] == "31999990000"
+
+
+def test_contato_em_aviso_privacidade_mantem_409_e_registra_etapas_sem_pii(monkeypatch, caplog):
+    """Logs the current and accepted stages without session credentials or contact data."""
+    from src.repositories import chat_repository
+
+    monkeypatch.setattr(chat_repository.settings, "chat_contact_stage", "before_ai")
+    monkeypatch.setattr(
+        chat_repository,
+        "_sessao",
+        lambda conn, sid, token: {
+            "etapa": "aviso_privacidade",
+            "mensagens_count": 0,
+            "processando": False,
+        },
+    )
+    monkeypatch.setattr(chat_repository, "get_db", lambda: _contexto_db_sem_uso())
+    with pytest.raises(AppError) as exc:
+        chat_repository.salvar_contato(
+            "sessao-privada", "token-secreto",
+            {"nome_cliente": "Cliente Privado", "telefone": "31999990000"},
+        )
+    assert exc.value.status == 409
+    assert exc.value.codigo == "ETAPA_INVALIDA"
+    assert "operation=registrar_contato" in caplog.text
+    assert "current=aviso_privacidade" in caplog.text
+    assert "expected=coleta_dados,contato" in caplog.text
+    assert "Cliente Privado" not in caplog.text
+    assert "31999990000" not in caplog.text
+    assert "token-secreto" not in caplog.text
+    assert "sessao-privada" not in caplog.text
+
+
+def test_contato_com_coluna_ausente_retorna_erro_generico_e_loga_diagnostico(monkeypatch, caplog):
+    """Sinaliza migration faltante sem devolver SQL nem dados pessoais."""
+
+    from psycopg.errors import UndefinedColumn
+    from src import routes
+    from src.repositories import chat_repository
+
+    monkeypatch.setattr(routes, "limitar", lambda *args, **kwargs: None)
+
+    def schema_antigo(*args, **kwargs):
+        raise UndefinedColumn("column processamento_expira_em does not exist")
+
+    monkeypatch.setattr(chat_repository, "salvar_contato", schema_antigo)
+    response = client.post(
+        "/api/chat/sessoes/sessao-teste/contato",
+        headers={"X-Session-Token": "token-teste"},
+        json={"nome_cliente": "Maria Cliente", "telefone": "(11) 99999-1234"},
+    )
+    assert response.status_code == 500
+    assert response.json()["erro"]["codigo"] == "ERRO_INTERNO"
+    assert "processamento_expira_em" not in response.text
+    assert "type=UndefinedColumn" in caplog.text
+    assert "sqlstate=42703" in caplog.text
+    assert "Maria Cliente" not in caplog.text
+    assert "99999-1234" not in caplog.text
+    assert "location=src/" in caplog.text
+
+
+def test_http_exception_na_rota_contato_preserva_status_e_oculta_detalhe(monkeypatch):
+    """Preserva status de HTTPException e não reflete seu detalhe interno."""
+
+    from fastapi import HTTPException
+    from src import routes
+    from src.repositories import chat_repository
+
+    monkeypatch.setattr(routes, "limitar", lambda *args, **kwargs: None)
+
+    def contato_negado(*args, **kwargs):
+        raise HTTPException(status_code=409, detail="telefone pessoal interno")
+
+    monkeypatch.setattr(chat_repository, "salvar_contato", contato_negado)
+    response = client.post(
+        "/api/chat/sessoes/sessao-teste/contato",
+        headers={"X-Session-Token": "token-teste"},
+        json={"nome_cliente": "Maria Cliente", "telefone": "(11) 99999-1234"},
+    )
+    assert response.status_code == 409
+    assert response.json()["erro"]["codigo"] == "HTTP_409"
+    assert "telefone pessoal interno" not in response.text
+
+
 def test_contato_invalido_gera_422():
     """Confere o erro de validação ao receber telefone inválido."""
 
@@ -390,3 +628,32 @@ def test_cors_em_respostas_413_e_500(monkeypatch):
     for resposta in (grande, erro):
         assert resposta.headers["access-control-allow-origin"] == origem
         assert resposta.headers["cache-control"] == "no-store"
+
+
+def test_log_postgres_sanitiza_mensagem_primaria_e_inclui_diag(caplog):
+    """Logs PostgreSQL schema metadata but redacts personal and secret values."""
+    from types import SimpleNamespace
+    from src.middlewares.erros import registrar_erro_postgres
+
+    erro = SimpleNamespace(
+        sqlstate="42703",
+        __traceback__=None,
+        diag=SimpleNamespace(
+            column_name="processamento_expira_em",
+            table_name="sessoes_chat",
+            message_primary=(
+                'invalid value "Ana Cliente (11) 99999-1234" for ana@example.com '
+                'token=secret-value'
+            ),
+        ),
+    )
+    registrar_erro_postgres(erro)
+
+    assert "sqlstate=42703" in caplog.text
+    assert "column=processamento_expira_em" in caplog.text
+    assert "table=sessoes_chat" in caplog.text
+    assert "primary=database error (message redacted)" in caplog.text
+    assert "Ana Cliente" not in caplog.text
+    assert "99999-1234" not in caplog.text
+    assert "ana@example.com" not in caplog.text
+    assert "secret-value" not in caplog.text

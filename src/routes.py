@@ -222,7 +222,16 @@ def criar_sessao(request: Request):
     return chat.criar()
 
 
-@api_router.post("/chat/sessoes/{sid}/consentimento", tags=["Chat"])
+@api_router.post(
+    "/chat/sessoes/{sid}/consentimento",
+    tags=["Chat"],
+    summary="Aceitar ou recusar o aviso de privacidade",
+    description=(
+        "Obrigatório após criar a sessão e antes de enviar contato ou mensagens. "
+        "Envie X-Session-Token e {\"consentimento\": true}. O aceite registra data e versão do aviso; "
+        "com CHAT_CONTACT_STAGE=before_ai, avança para coleta_dados. A recusa encerra a sessão."
+    ),
+)
 def consentir(
     sid: str, payload: Consentimento, x_session_token: str | None = Header(default=None)
 ):
@@ -240,7 +249,17 @@ def consentir(
     return chat.consentir(sid, x_session_token, payload)
 
 
-@api_router.post("/chat/sessoes/{sid}/contato", tags=["Chat"])
+@api_router.post(
+    "/chat/sessoes/{sid}/contato",
+    tags=["Chat"],
+    summary="Registrar contato após o consentimento",
+    description=(
+        "Requer X-Session-Token. Com CHAT_CONTACT_STAGE=before_ai, chame primeiro "
+        "POST /api/chat/sessoes/{sid}/consentimento e envie nome_cliente e telefone "
+        "quando a etapa for coleta_dados; o contato avança para conversa. "
+        "Não exige disponibilidade da IA. Etapa incompatível retorna 409 ETAPA_INVALIDA."
+    ),
+)
 def contato(
     sid: str, payload: Contato, x_session_token: str | None = Header(default=None)
 ):

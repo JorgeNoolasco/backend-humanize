@@ -5,7 +5,17 @@ O repositório contém o backend; o front-end deve acompanhar os estados retorna
 ## Fluxo do cliente
 
 1. Crie uma sessão com `POST /api/chat/sessoes`. Guarde `sessao_token` em armazenamento protegido e envie `X-Session-Token` nas operações da sessão; nunca coloque o token na URL.
-2. A primeira etapa é `aviso_privacidade`. Mostre o aviso retornado e envie `POST /api/chat/sessoes/{id}/consentimento` com `{"consentimento":true}`. Se a pessoa recusar, envie `false`; a sessão será encerrada e removida.
+2. A primeira etapa é `aviso_privacidade`. **Antes de enviar nome e telefone**, mostre o aviso e faça a chamada obrigatória abaixo. Enviar contato diretamente nessa etapa retorna `409 ETAPA_INVALIDA`.
+
+   ```http
+   POST /api/chat/sessoes/{sessao_id}/consentimento
+   X-Session-Token: {sessao_token}
+   Content-Type: application/json
+
+   {"consentimento": true}
+   ```
+
+   A resposta informa a próxima etapa. Se a pessoa recusar, envie `{"consentimento": false}`; a sessão será encerrada e removida.
 3. Com `CHAT_CONTACT_STAGE=before_ai`, a etapa seguinte é `coleta_dados`: envie nome e telefone para `POST /api/chat/sessoes/{id}/contato` antes de abrir a conversa. Com `after_ai`, a conversa começa após o consentimento e o contato pode ser registrado depois do encaminhamento humano.
 4. Em `conversa`, envie a descrição da obra a `POST /api/chat/sessoes/{id}/mensagens`. Use `etapa`, `conversa_finalizada` e `mensagens_restantes` recebidos do servidor para atualizar a interface. Não presuma que a conversa sempre termina na oitava mensagem.
 5. Gere uma `Idempotency-Key` ASCII de 16 a 128 caracteres por mensagem e preserve a mesma chave e o mesmo corpo ao reenviar. `409 CHAT_OCUPADO` indica processamento em andamento. Uma resposta tardia não deve substituir um encaminhamento já concluído.

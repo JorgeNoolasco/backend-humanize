@@ -196,18 +196,30 @@ def test_fluxo_painel_com_postgres_e_ia_simulada(banco, monkeypatch):
     session = client.post("/api/chat/sessoes").json()
     sid, token = session["sessao_id"], session["sessao_token"]
     hdr = {"X-Session-Token": token}
-    assert session["etapa"] == "coleta_dados"
+    assert session["etapa"] == "aviso_privacidade"
+    consentimento = client.post(
+        f"/api/chat/sessoes/{sid}/consentimento",
+        headers=hdr,
+        json={"consentimento": True},
+    )
+    assert consentimento.status_code == 200, consentimento.text
+    assert consentimento.json()["etapa"] == "coleta_dados"
     dados = {
         "nome_cliente": "Ana Cliente",
         "telefone": "(31) 99999-0014",
         "email": "ana@example.org",
     }
-    assert (
-        client.post(f"/api/chat/sessoes/{sid}/contato", headers=hdr, json=dados).json()[
-            "etapa"
-        ]
-        == "conversa"
+    resposta_contato = client.post(
+        f"/api/chat/sessoes/{sid}/contato", headers=hdr, json=dados
     )
+    assert resposta_contato.status_code == 200, resposta_contato.text
+    assert resposta_contato.json()["etapa"] == "conversa"
+    salvo = banco.execute(
+        "SELECT etapa,dados_contato FROM sessoes_chat WHERE id=%s", (sid,)
+    ).fetchone()
+    assert salvo["etapa"] == "conversa"
+    assert salvo["dados_contato"]["nome_cliente"] == dados["nome_cliente"]
+    assert salvo["dados_contato"]["telefone"] == dados["telefone"]
     banco.execute(
         "UPDATE sessoes_chat SET expira_em=now()+interval '1 minute' WHERE id=%s",
         (sid,),
@@ -935,3 +947,40 @@ def test_sessoes_independentes_expiracao_e_consentimento(banco, monkeypatch):
         repo.reservar(a, ta, "chave-sessao-expirada", "Olá")
     assert erro.value.codigo == "SESSAO_INVALIDA"
     assert repo.consentir(b, tb, False) == "expirado"
+
+def test_migration_006_idempotente_preserva_dados_existentes(banco):
+    """Reaplica a correcao de schema sem alterar registros existentes."""
+    from uuid import uuid4
+
+    sid = uuid4()
+    banco.execute(
+        "INSERT INTO sessoes_chat(id,token_hash,etapa,expira_em) VALUES (%s,%s,%s,now()+interval '1 hour')",
+        (sid, "hash-ficticio", "conversa"),
+    )
+    solicitacao = banco.execute(
+        "INSERT INTO solicitacoes(nome_cliente,telefone,mensagem_inicial,consentimento_dados) VALUES (%s,%s,%s,true) RETURNING id",
+        ("Pessoa de teste", "11999990000", "Teste"),
+    ).fetchone()["id"]
+    banco.execute(
+        "INSERT INTO relatorios(solicitacao_id,resumo,dados_triagem,gerado_por_ia) VALUES (%s,%s,%s,true)",
+        (solicitacao, "Resumo de teste", Jsonb({"necessidade": "teste"})),
+    )
+
+    migration = Path("database/migrations/006_reparar_schema_chat.sql").read_text(
+        encoding="utf-8"
+    )
+    banco.execute(migration)
+
+    sessao = banco.execute(
+        "SELECT token_hash,etapa FROM sessoes_chat WHERE id=%s", (sid,)
+    ).fetchone()
+    relatorio = banco.execute(
+        "SELECT resumo,gerado_por_ia FROM relatorios WHERE solicitacao_id=%s",
+        (solicitacao,),
+    ).fetchone()
+    assert sessao == {"token_hash": "hash-ficticio", "etapa": "conversa"}
+    assert relatorio == {"resumo": "Resumo de teste", "gerado_por_ia": True}
+    existe = banco.execute(
+        "SELECT to_regclass('chat_operacoes') IS NOT NULL AS existe"
+    ).fetchone()["existe"]
+    assert existe
