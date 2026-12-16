@@ -30,6 +30,7 @@ class ProdutoInput(BaseModel):
     ordem: int = 0
     ativo: bool = True
     aplicacao_ids: list[int] = Field(default_factory=list, max_length=100)
+    remover_aplicacao_ids: list[int] = Field(default_factory=list, max_length=100)
 
 
 class ProdutoPatch(BaseModel):

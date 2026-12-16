@@ -7,6 +7,10 @@ SELECT = """SELECT p.*, c.nome AS categoria, c.slug AS categoria_slug,
  COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id,'slug',a.slug,'nome',a.nome) ORDER BY a.nome)
  FROM produto_aplicacoes pa JOIN aplicacoes a ON a.id=pa.aplicacao_id WHERE pa.produto_id=p.id AND a.ativo), '[]'::jsonb) AS aplicacoes
  FROM produtos p LEFT JOIN categorias c ON c.id=p.categoria_id"""
+SELECT_ADMIN = """SELECT p.*, c.nome AS categoria, c.slug AS categoria_slug,
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id,'slug',a.slug,'nome',a.nome,'ativo',a.ativo) ORDER BY a.nome)
+ FROM produto_aplicacoes pa JOIN aplicacoes a ON a.id=pa.aplicacao_id WHERE pa.produto_id=p.id), '[]'::jsonb) AS aplicacoes
+ FROM produtos p LEFT JOIN categorias c ON c.id=p.categoria_id"""
 
 
 def _buscar(sql, params=()):
@@ -42,6 +46,7 @@ def listar_produtos(
     categoria=None,
     aplicacao=None,
     include_hidden=False,
+    include_inactive_applications=False,
 ):
     """Monta filtros opcionais e busca produtos do catálogo.
 
@@ -51,11 +56,13 @@ def listar_produtos(
         busca: Texto opcional para filtrar nome ou descrição.
         categoria: Slug opcional da categoria.
         aplicacao: Slug opcional da aplicação.
-        include_hidden: Inclui produtos ocultos quando verdadeiro.
+        include_hidden: Includes hidden products when true.
+        include_inactive_applications: Includes inactive links in admin views.
     """
 
     # Somente trechos SQL fixos são concatenados; os filtros seguem em parâmetros.
-    sql = SELECT + (" WHERE TRUE" if include_hidden else " WHERE p.ativo")
+    base = SELECT_ADMIN if include_inactive_applications else SELECT
+    sql = base + (" WHERE TRUE" if include_hidden else " WHERE p.ativo")
     # Os valores são reunidos na mesma ordem dos marcadores %s.
     args = []
     if categoria_id is not None:
@@ -65,7 +72,7 @@ def listar_produtos(
         sql += " AND c.slug=%s"
         args.append(categoria)
     if aplicacao_id is not None:
-        sql += " AND EXISTS (SELECT 1 FROM produto_aplicacoes x WHERE x.produto_id=p.id AND x.aplicacao_id=%s)"
+        sql += " AND EXISTS (SELECT 1 FROM produto_aplicacoes x JOIN aplicacoes ax ON ax.id=x.aplicacao_id WHERE x.produto_id=p.id AND x.aplicacao_id=%s AND ax.ativo)"
         args.append(aplicacao_id)
     if aplicacao:
         sql += " AND EXISTS (SELECT 1 FROM produto_aplicacoes x JOIN aplicacoes a ON a.id=x.aplicacao_id WHERE x.produto_id=p.id AND a.slug=%s AND a.ativo)"

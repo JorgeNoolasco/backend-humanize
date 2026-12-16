@@ -194,7 +194,7 @@ def obter(sid):
 
     with get_db() as conn:
         row = conn.execute(
-            "SELECT s.*,r.dados_triagem AS relatorio,r.resumo AS relatorio_resumo,r.gerado_por_ia AS relatorio_ia FROM solicitacoes s LEFT JOIN relatorios r ON r.solicitacao_id=s.id WHERE s.id=%s",
+            "SELECT s.*,u.nome AS responsavel_nome,r.dados_triagem AS relatorio,r.resumo AS relatorio_resumo,r.gerado_por_ia AS relatorio_ia FROM solicitacoes s LEFT JOIN usuarios u ON u.id=s.responsavel_id LEFT JOIN relatorios r ON r.solicitacao_id=s.id WHERE s.id=%s",
             (sid,),
         ).fetchone()
         if not row:
@@ -202,6 +202,7 @@ def obter(sid):
         triagem = row.pop("relatorio")
         resumo = row.pop("relatorio_resumo")
         gerado_por_ia = row.pop("relatorio_ia")
+        responsavel_nome = row.pop("responsavel_nome")
         if triagem is not None and not isinstance(triagem, dict):
             triagem = {}
         produtos = conn.execute(
@@ -252,6 +253,7 @@ def obter(sid):
     row["atendimento"] = {
         "sob_medida": row["sob_medida"],
         "responsavel_id": row["responsavel_id"],
+        "responsavel_nome": responsavel_nome,
     }
     if triagem is not None:
         row["relatorio"] = {
@@ -282,7 +284,7 @@ def atualizar(sid, d):
             "responsavel_id" in d
             and d["responsavel_id"] is not None
             and not conn.execute(
-                "SELECT 1 FROM usuarios WHERE id=%s AND ativo", (d["responsavel_id"],)
+                "SELECT 1 FROM usuarios WHERE id=%s AND ativo AND perfil='funcionario'", (d["responsavel_id"],)
             ).fetchone()
         ):
             raise AppError("Responsável inválido.", 422, "RESPONSAVEL_INVALIDO")

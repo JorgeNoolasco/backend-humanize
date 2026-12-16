@@ -50,7 +50,7 @@ def atualizar(sid, payload):
 
     # Apenas campos explicitamente enviados entram na atualização administrativa.
     dados = payload.model_dump(exclude_unset=True)
-    if dados.get("status", "x") is None or dados.get("sob_medida", "x") is None:
+    if dados.get("status", "x") is None:
         raise AppError("Valor inválido.", 422, "ALTERACAO_INVALIDA")
     return repo.atualizar(sid, dados)
 

@@ -251,6 +251,7 @@ def test_rotas_centralizadas_e_legadas():
         "/api/solicitacoes/contagem",
         "/api/solicitacoes/{solicitacao_id}",
         "/api/admin/produtos",
+        "/api/admin/equipe",
     }
     assert expected.issubset(app.openapi()["paths"])
     schema = app.openapi()["paths"]
@@ -503,6 +504,28 @@ def test_fluxo_after_ai_preserva_consentimento_e_exige_encaminhamento(monkeypatc
     assert state["contato"]["telefone"] == "31999990000"
 
 
+def test_contato_recusa_etapa_coleta_sem_timestamp_de_consentimento(monkeypatch):
+    from src.repositories import chat_repository
+
+    monkeypatch.setattr(chat_repository.settings, "chat_contact_stage", "before_ai")
+    monkeypatch.setattr(
+        chat_repository,
+        "_sessao",
+        lambda conn, sid, token: {
+            "etapa": "coleta_dados", "mensagens_count": 0,
+            "processando": False, "consentimento_em": None,
+        },
+    )
+    monkeypatch.setattr(chat_repository, "get_db", lambda: _contexto_db_sem_uso())
+    with pytest.raises(AppError) as exc:
+        chat_repository.salvar_contato(
+            "id-ficticio", "token-ficticio",
+            {"nome_cliente": "Cliente Teste", "telefone": "31999990000"},
+        )
+    assert exc.value.status == 409
+    assert exc.value.codigo == "CONSENTIMENTO_OBRIGATORIO"
+
+
 def test_contato_em_aviso_privacidade_mantem_409_e_registra_etapas_sem_pii(monkeypatch, caplog):
     """Logs the current and accepted stages without session credentials or contact data."""
     from src.repositories import chat_repository
@@ -515,6 +538,7 @@ def test_contato_em_aviso_privacidade_mantem_409_e_registra_etapas_sem_pii(monke
             "etapa": "aviso_privacidade",
             "mensagens_count": 0,
             "processando": False,
+            "consentimento_em": "registered",
         },
     )
     monkeypatch.setattr(chat_repository, "get_db", lambda: _contexto_db_sem_uso())
@@ -657,3 +681,234 @@ def test_log_postgres_sanitiza_mensagem_primaria_e_inclui_diag(caplog):
     assert "99999-1234" not in caplog.text
     assert "ana@example.com" not in caplog.text
     assert "secret-value" not in caplog.text
+
+
+def test_edicao_produto_preserva_links_inativos_e_remove_somente_explicitos():
+    from src.repositories.admin_repository import _links
+
+    class Cursor:
+        def __init__(self, rows=None):
+            self.rows = rows or []
+        def fetchall(self):
+            return self.rows
+        def fetchone(self):
+            return {"n": 0}
+
+    class Connection:
+        def __init__(self):
+            self.calls = []
+        def execute(self, sql, params=()):
+            self.calls.append((sql, params))
+            if sql.startswith("SELECT aplicacao_id"):
+                return Cursor([{"aplicacao_id": 9}])
+            return Cursor()
+
+    conn = Connection()
+    _links(conn, 3, [9])
+    assert not any(sql.startswith("DELETE") for sql, _ in conn.calls)
+    assert not any(sql.startswith("INSERT") for sql, _ in conn.calls)
+
+    conn = Connection()
+    _links(conn, 3, [], [9])
+    deletes = [(sql, params) for sql, params in conn.calls if sql.startswith("DELETE")]
+    assert len(deletes) == 1
+    assert deletes[0][1] == (3, [9])
+
+
+def test_catalogo_publico_filtra_aplicacao_inativa_e_admin_a_exibe(monkeypatch):
+    from src.repositories import catalogo_repository
+
+    queries = []
+    monkeypatch.setattr(
+        catalogo_repository,
+        "_buscar",
+        lambda sql, args=(): queries.append(sql) or [],
+    )
+    catalogo_repository.listar_produtos()
+    catalogo_repository.listar_produtos(
+        include_hidden=True, include_inactive_applications=True
+    )
+    assert "AND a.ativo" in queries[0]
+    assert "'ativo',a.ativo" in queries[1]
+    assert "WHERE pa.produto_id=p.id)" in queries[1]
+
+
+def test_admin_equipe_exige_admin_e_repo_retorna_apenas_id_nome(monkeypatch):
+    from src.middlewares.autenticar import usuario_atual
+    from src.repositories import usuarios_repository
+
+    class Cursor:
+        def fetchall(self):
+            return [{"id": 8, "nome": "Equipe Teste"}]
+    class Connection:
+        def __init__(self): self.query = ""
+        def execute(self, sql, params=()):
+            self.query = sql
+            return Cursor()
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+
+    conn = Connection()
+    monkeypatch.setattr(usuarios_repository, "get_db", lambda: conn)
+    equipe = usuarios_repository.listar_equipe()
+    assert equipe == [{"id": 8, "nome": "Equipe Teste"}]
+    assert "perfil='funcionario'" in conn.query and "WHERE ativo" in conn.query
+    assert "senha_hash" not in conn.query and "email" not in conn.query
+
+    monkeypatch.setattr("src.routes.admin.equipe", lambda: equipe)
+    app.dependency_overrides[usuario_atual] = lambda: {"id": 8, "perfil": "funcionario"}
+    try:
+        assert client.get("/api/admin/equipe").status_code == 403
+        app.dependency_overrides[usuario_atual] = lambda: {"id": 1, "perfil": "admin"}
+        response = client.get("/api/admin/equipe")
+        assert response.status_code == 200
+        assert response.json() == [{"id": 8, "nome": "Equipe Teste"}]
+        assert "email" not in response.text and "senha_hash" not in response.text
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_patch_sob_medida_distingue_omitido_de_null_e_restringe_atribuicao(monkeypatch):
+    from src.middlewares.autenticar import usuario_atual
+    from src.controllers import solicitacoes_controller
+
+    received = []
+    monkeypatch.setattr(
+        solicitacoes_controller.repo,
+        "atualizar",
+        lambda sid, data: received.append((sid, data)) or data,
+    )
+    app.dependency_overrides[usuario_atual] = lambda: {"id": 4, "perfil": "funcionario"}
+    try:
+        omitted = client.patch(
+            "/api/solicitacoes/25", json={"status": "em_atendimento"}
+        )
+        explicit_null = client.patch("/api/solicitacoes/25", json={"sob_medida": None})
+        denied = client.patch(
+            "/api/solicitacoes/25", json={"responsavel_id": 7}
+        )
+        assert omitted.status_code == 200 and "sob_medida" not in omitted.json()
+        assert explicit_null.status_code == 200 and explicit_null.json() == {"sob_medida": None}
+        assert denied.status_code == 403
+        assert received == [
+            (25, {"status": "em_atendimento"}),
+            (25, {"sob_medida": None}),
+        ]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_detalhe_solicitacao_inclui_nome_responsavel_sem_dados_internos(monkeypatch):
+    from src.repositories import solicitacoes_repository
+
+    solicitacao = {
+        "id": 25, "nome_cliente": "Cliente Teste", "telefone": "31999990000",
+        "email": None, "consentimento_dados": True, "consentimento_em": None,
+        "aviso_privacidade_versao": "1.0", "status": "em_atendimento",
+        "sob_medida": None, "responsavel_id": 7, "responsavel_nome": "Pessoa da Equipe",
+        "relatorio": None, "relatorio_resumo": None, "relatorio_ia": None,
+    }
+    queries = []
+    class Cursor:
+        def __init__(self, row=None, rows=None): self.row, self.rows = row, rows or []
+        def fetchone(self): return self.row
+        def fetchall(self): return self.rows
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, sql, params=()):
+            queries.append(sql)
+            return Cursor(dict(solicitacao)) if len(queries) == 1 else Cursor(rows=[])
+    monkeypatch.setattr(solicitacoes_repository, "get_db", Connection)
+    item = solicitacoes_repository.obter(25)
+    assert item["atendimento"] == {
+        "sob_medida": None,
+        "responsavel_id": 7,
+        "responsavel_nome": "Pessoa da Equipe",
+    }
+    assert "responsavel_nome" not in item
+    assert "u.nome AS responsavel_nome" in queries[0]
+    assert "senha_hash" not in queries[0] and "u.email" not in queries[0]
+
+
+def test_logs_postgres_incluem_id_requisicao_e_rota_sem_dados_pessoais(caplog):
+    from types import SimpleNamespace
+    from src.middlewares.erros import registrar_erro_postgres
+
+    erro = SimpleNamespace(
+        sqlstate="42703", __traceback__=None,
+        diag=SimpleNamespace(column_name="processamento_id", table_name="sessoes_chat", message_primary="column x does not exist"),
+    )
+    request = SimpleNamespace(
+        state=SimpleNamespace(request_id="request-id-ficticio"),
+        scope={"route": SimpleNamespace(path="/api/chat/sessoes/{sid}/contato")},
+    )
+    registrar_erro_postgres(erro, request)
+    assert "request_id=request-id-ficticio" in caplog.text
+    assert "route=/api/chat/sessoes/{sid}/contato" in caplog.text
+    assert "sqlstate=42703" in caplog.text
+
+
+def test_repository_contact_transition_for_both_modes(monkeypatch):
+    from src.repositories import chat_repository
+
+    class Connection:
+        def __init__(self): self.updates = []
+        def execute(self, sql, params=()): self.updates.append((sql, params))
+    class Context:
+        def __init__(self, conn): self.conn = conn
+        def __enter__(self): return self.conn
+        def __exit__(self, *args): return False
+
+    conn = Connection()
+    monkeypatch.setattr(chat_repository, "get_db", lambda: Context(conn))
+    monkeypatch.setattr(chat_repository, "_sessao", lambda *args: {
+        "etapa": "coleta_dados", "mensagens_count": 0,
+        "processando": False, "consentimento_em": "accepted",
+    })
+    monkeypatch.setattr(chat_repository.settings, "chat_contact_stage", "before_ai")
+    stage, count = chat_repository.salvar_contato(
+        "session", "token", {"nome_cliente": "Cliente", "telefone": "31999990000"}
+    )
+    assert (stage, count) == ("conversa", 0)
+    assert "etapa=%s" in conn.updates[-1][0]
+    assert conn.updates[-1][1][1] == "conversa"
+
+    monkeypatch.setattr(chat_repository.settings, "chat_contact_stage", "after_ai")
+    monkeypatch.setattr(chat_repository, "_sessao", lambda *args: {
+        "etapa": "conversa", "mensagens_count": 1,
+        "processando": False, "consentimento_em": "accepted",
+    })
+    with pytest.raises(AppError) as exc:
+        chat_repository.salvar_contato(
+            "session", "token", {"nome_cliente": "Cliente", "telefone": "31999990000"}
+        )
+    assert exc.value.codigo == "ETAPA_INVALIDA"
+
+    monkeypatch.setattr(chat_repository, "_sessao", lambda *args: {
+        "etapa": "contato", "mensagens_count": 1,
+        "processando": False, "consentimento_em": "accepted",
+    })
+    stage, count = chat_repository.salvar_contato(
+        "session", "token", {"nome_cliente": "Cliente", "telefone": "31999990000"}
+    )
+    assert (stage, count) == ("contato", 1)
+
+
+def test_repository_atribuicao_rejeita_admin_inativo_ou_inexistente(monkeypatch):
+    from src.repositories import solicitacoes_repository
+
+    queries = []
+    class Cursor:
+        def fetchone(self): return None
+    class Connection:
+        def execute(self, sql, params=()):
+            queries.append(sql)
+            return Cursor()
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+    monkeypatch.setattr(solicitacoes_repository, "get_db", Connection)
+    with pytest.raises(AppError) as exc:
+        solicitacoes_repository.atualizar(25, {"responsavel_id": 9})
+    assert exc.value.codigo == "RESPONSAVEL_INVALIDO"
+    assert "ativo AND perfil='funcionario'" in queries[0]

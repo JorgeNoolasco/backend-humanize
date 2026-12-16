@@ -142,6 +142,15 @@ def salvar_contato(sid, token, dados, editar=False):
                 ",".join(permitidas),
             )
             raise AppError("Etapa inválida.", 409, "ETAPA_INVALIDA")
+        if not s.get("consentimento_em"):
+            logger.warning(
+                "chat_stage_rejected operation=%s current=%s expected=consentimento",
+                "corrigir_contato" if editar else "registrar_contato",
+                s["etapa"],
+            )
+            raise AppError(
+                "Consentimento obrigatorio.", 409, "CONSENTIMENTO_OBRIGATORIO"
+            )
         etapa = "conversa" if s["etapa"] == "coleta_dados" else s["etapa"]
         conn.execute(
             "UPDATE sessoes_chat SET dados_contato=%s,etapa=%s WHERE id::text=%s",

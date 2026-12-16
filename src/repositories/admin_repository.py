@@ -52,32 +52,45 @@ def _values(d):
     ]
 
 
-def _links(conn, pid, ids):
-    """Substitui as associações de aplicações após verificar os identificadores.
+def _links(conn, pid, ids, remover_ids=()):
+    """Add active application links and remove only explicitly selected links."""
 
-    Args:
-        conn: Conexão PostgreSQL da transação corrente.
-        pid: Identificador numérico do produto.
-        ids: Identificadores informados para a operação.
-    """
+    ids = list(ids or ())
+    remover_ids = list(remover_ids or ())
+    if len(set(ids)) != len(ids) or len(set(remover_ids)) != len(remover_ids):
+        raise AppError("Aplicacoes duplicadas.", 422, "APLICACAO_INVALIDA")
+    if set(ids) & set(remover_ids):
+        raise AppError("A aplicacao nao pode ser adicionada e removida na mesma operacao.", 422, "APLICACAO_INVALIDA")
 
-    # Não permite repetir aplicações na associação do produto.
-    if len(set(ids)) != len(ids):
-        raise AppError("Aplicações duplicadas.", 422, "APLICACAO_INVALIDA")
-    if ids and conn.execute(
-        "SELECT count(*) AS n FROM aplicacoes WHERE id=ANY(%s) AND ativo", (ids,)
-    ).fetchone()["n"] != len(ids):
-        raise AppError("Aplicação inválida.", 422, "APLICACAO_INVALIDA")
-    # A substituição das associações participa da mesma transação do produto.
-    conn.execute("DELETE FROM produto_aplicacoes WHERE produto_id=%s", (pid,))
-    for aid in ids:
+    atuais = {
+        row["aplicacao_id"]
+        for row in conn.execute(
+            "SELECT aplicacao_id FROM produto_aplicacoes WHERE produto_id=%s", (pid,)
+        ).fetchall()
+    }
+    if not set(remover_ids).issubset(atuais):
+        raise AppError("Associacao de aplicacao invalida.", 422, "APLICACAO_INVALIDA")
+
+    novas = set(ids) - atuais
+    if novas and conn.execute(
+        "SELECT count(*) AS n FROM aplicacoes WHERE id=ANY(%s) AND ativo",
+        (list(novas),),
+    ).fetchone()["n"] != len(novas):
+        raise AppError("Aplicacao invalida.", 422, "APLICACAO_INVALIDA")
+
+    if remover_ids:
         conn.execute(
-            "INSERT INTO produto_aplicacoes(produto_id,aplicacao_id) VALUES (%s,%s)",
+            "DELETE FROM produto_aplicacoes WHERE produto_id=%s AND aplicacao_id=ANY(%s)",
+            (pid, remover_ids),
+        )
+    for aid in novas:
+        conn.execute(
+            "INSERT INTO produto_aplicacoes(produto_id,aplicacao_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",
             (pid, aid),
         )
 
 
-def _salvar_produto(sql, params, aplicacao_ids):
+def _salvar_produto(sql, params, aplicacao_ids, remover_aplicacao_ids=()):
     """Grava o produto e suas associações na mesma transação."""
 
     try:
@@ -85,7 +98,7 @@ def _salvar_produto(sql, params, aplicacao_ids):
             row = conn.execute(sql, params).fetchone()
             if not row:
                 raise AppError("Produto não encontrado.", 404, "PRODUTO_NAO_ENCONTRADO")
-            _links(conn, row["id"], aplicacao_ids)
+            _links(conn, row["id"], aplicacao_ids, remover_aplicacao_ids)
             return row
     except UniqueViolation as exc:
         if exc.diag.constraint_name == "produtos_slug_unique":
@@ -106,6 +119,7 @@ def criar_produto(d):
         f"INSERT INTO produtos ({colunas}) VALUES ({parametros}) RETURNING *",
         _values(d),
         d["aplicacao_ids"],
+        d["remover_aplicacao_ids"],
     )
 
 
@@ -122,6 +136,7 @@ def editar_produto(pid, d):
         f"UPDATE produtos SET {alteracoes},atualizado_em=now() WHERE id=%s RETURNING *",
         _values(d) + [pid],
         d["aplicacao_ids"],
+        d["remover_aplicacao_ids"],
     )
 
 

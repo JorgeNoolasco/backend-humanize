@@ -19,3 +19,11 @@ def buscar_por_email(email):
             (email.lower(),),
         ).fetchone()
         return dict(row) if row else None
+
+
+def listar_equipe():
+    """List active employees using only the fields required for assignment."""
+    with get_db() as conn:
+        return conn.execute(
+            "SELECT id,nome FROM usuarios WHERE ativo AND perfil='funcionario' ORDER BY nome,id"
+        ).fetchall()

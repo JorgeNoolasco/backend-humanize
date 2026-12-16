@@ -57,3 +57,6 @@ O RAG consulta produtos ativos diretamente no PostgreSQL. Configuração, teste 
 As rotas estão em `src/routes.py`. Os controladores encaminham as requisições aos serviços, os repositórios concentram o acesso ao PostgreSQL e os validadores descrevem os dados aceitos. As migrações e os scripts de permissões ficam em `database/`. Comentários e docstrings explicam as decisões relevantes em cada camada.
 
 Para verificar a apresentação, com Black e Ruff disponíveis no ambiente de desenvolvimento, execute `python -m black --check main.py src scripts tests` e `python -m ruff check --isolated --select E4,E7,E9,F main.py src scripts tests`. As regras selecionadas verificam erros básicos de sintaxe e nomes; outras regras de lint podem exigir avaliação específica do projeto.
+
+
+Para operacao manual de migrations no Neon, consulte `docs/MIGRACOES_NEON.md` e `database/verificar_schema_neon.sql`. Os controles e limites de privacidade estao descritos em `docs/SEGURANCA.md`.

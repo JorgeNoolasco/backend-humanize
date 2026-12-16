@@ -13,7 +13,7 @@ A documentação OpenAPI em `/docs` descreve os modelos. Os erros usam `{"erro":
 
 `POST /api/auth/login` recebe `email`, `senha` e retorna `access_token` e `token_type`. Use `Authorization: Bearer <token>`. `GET /api/auth/eu` e `/me` retornam id, nome, email e perfil do usuário ativo. Usuários internos autenticados consultam `GET /api/solicitacoes` e `GET /api/solicitacoes/{id}`. A listagem inclui `sob_medida` e omite telefone e e-mail. O detalhe inclui `contato`, `relatorio`, `atendimento` e o `link_whatsapp` legado no topo. `PATCH /api/solicitacoes/{id}` aceita `status`, `sob_medida` e `responsavel_id` (pode ser null). Os status aceitos são `nova`, `em_atendimento`, `concluida` e `cancelada`.
 
-`GET` e `POST /api/admin/produtos`, `PUT` e `PATCH /api/admin/produtos/{id}` exigem admin. PATCH recebe `{"ativo":false}`. PUT substitui os campos do modelo e as aplicações de `aplicacao_ids`. O cadastro e a edição aceitam `medida_cm` e `peso_aprox_kg`. `POST /api/admin/categorias` e `POST /api/admin/usuarios` também exigem admin. Slug repetido, nome de categoria repetido e e-mail repetido retornam 409 com `SLUG_REPETIDO`, `NOME_REPETIDO` ou `EMAIL_REPETIDO`. Categoria de produto inexistente retorna `422 CATEGORIA_INVALIDA`.
+`GET` e `POST /api/admin/produtos`, `PUT` e `PATCH /api/admin/produtos/{id}` exigem perfil admin. PATCH recebe `{"ativo":false}`. O PUT atualiza os campos, adiciona os IDs ativos enviados em `aplicacao_ids` e preserva associacoes nao removidas; para remover vinculos existentes, envie seus IDs em `remover_aplicacao_ids`. A lista administrativa inclui aplicacoes inativas com `ativo:false`; o catalogo publico continua omitindo aplicacoes inativas. `POST /api/admin/categorias` e `POST /api/admin/usuarios` tambem exigem admin.
 
 ## Solicitações públicas
 
@@ -40,7 +40,7 @@ Falhas do provedor, JSON inválido ou referência fora do catálogo retornam `50
 - `contato` inclui `nome`, `telefone`, `email` opcional e `link_whatsapp`. Os campos `consentimento_dados`, `consentimento_em` e `versao_aviso_privacidade` indicam o aceite registrado na solicitação. O link abre o WhatsApp para um número brasileiro válido e pode ser `null` para dados legados inválidos.
 - `relatorio`: `null` quando não houve triagem por IA; caso exista, tem `gerado_por_ia`, `requer_validacao_humana`, `resumo`, `necessidade`, `aplicacao` como `{slug,nome}` ou `null`, `aplicacao_slug`, `medidas_informadas`, `local`, `circulacao`, `informacoes_pendentes` e `produtos_interesse`. `gerado_por_ia` pode ser `null` para relatório legado cuja origem não foi registrada. Valores de circulação são os códigos `pedestres`, `veiculos`, `outras`, `desconhecida` ou null; o front-end pode apresentá-los com rótulos localizados.
 - Cada `produtos_interesse` contém `id`, `slug`, `nome`, `imagem_url` e `categoria` (`{id,slug,nome}` ou null), obtidos do PostgreSQL. A lista pode estar vazia. A consulta preserva produtos que foram ocultados após o registro; novas sugestões são validadas contra produtos ativos.
-- `atendimento`: `sob_medida` e `responsavel_id`; valores podem ser null quando ainda não decididos. `PATCH /api/solicitacoes/{id}` aceita os mesmos campos administrativos de antes e retorna o detalhe atualizado.
+- `atendimento`: `sob_medida` (`true`, `false` ou `null`), `responsavel_id` e `responsavel_nome`; nome e ID ficam null se nao houver responsavel. `PATCH /api/solicitacoes/{id}` distingue campo omitido de `sob_medida: null`. Somente admin pode enviar `responsavel_id`; o destino deve ser funcionario ativo.
 
 A forma de `relatorio.aplicacao` mudou de slug em texto para objeto; o slug anterior é fornecido em `relatorio.aplicacao_slug`. `produto_slug` e `produto_interesse` permanecem como aliases do primeiro produto, e `produto_slugs` contém os slugs validados. Para registros anteriores à associação relacional, a migração tenta associar o `produto_slug` existente sem inventar dados. Nenhum ID ou URL retornado vem da IA.
 
@@ -83,3 +83,11 @@ As respostas abaixo descrevem o sucesso. Erros comuns: 422 validação, 401 aute
 | PATCH | `/api/admin/produtos/{produto_id}` | admin | ativo booleano | produto; 401/403/404/422 |
 | POST | `/api/admin/categorias` | admin | nome, slug, descricao opcional | categoria; 401/403/409/422 |
 | POST | `/api/admin/usuarios` | admin | nome, email, senha, perfil | usuário sem hash; 401/403/409/422 |
+
+## Equipe e atribuicao
+
+`GET /api/admin/equipe` exige Bearer de administrador ativo e retorna somente funcionarios ativos no formato `{id,nome}`. O PATCH de solicitacao aceita `responsavel_id` apenas para admin; o destino precisa ser funcionario ativo. Funcionarios podem atualizar status e `sob_medida`, mas nao atribuir solicitacoes.
+
+No `PATCH /api/solicitacoes/{id}`, campo omitido preserva o valor atual. `sob_medida: true` indica sob medida, `false` indica nao personalizado e `null` indica ainda nao avaliado. A coluna e nullable desde `001_upgrade.sql`.
+
+No PUT administrativo de produto, associacoes de aplicacao existentes permanecem por padrao. Envie IDs ativos a `aplicacao_ids` para adicionar; envie IDs atualmente vinculados a `remover_aplicacao_ids` para remover. A API publica continua retornando somente aplicacoes ativas.

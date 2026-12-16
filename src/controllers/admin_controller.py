@@ -1,13 +1,14 @@
 """Encaminha as operações administrativas ao repositório."""
 
 from src.repositories import admin_repository as repo
+from src.repositories import usuarios_repository
 from src.repositories.catalogo_repository import listar_produtos
 
 
 def produtos():
     """Lista produtos para a administração, inclusive os ocultos."""
 
-    return listar_produtos(include_hidden=True)
+    return listar_produtos(include_hidden=True, include_inactive_applications=True)
 
 
 def criar_produto(payload):
@@ -60,3 +61,8 @@ def criar_usuario(payload):
     """
 
     return repo.criar_usuario(payload.model_dump())
+
+
+def equipe():
+    """Return the minimum employee fields needed to assign a request."""
+    return usuarios_repository.listar_equipe()

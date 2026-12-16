@@ -433,6 +433,8 @@ def atualizar_solicitacao(
         Detalhe atualizado da solicitação.
     """
 
+    if "responsavel_id" in payload.model_fields_set and usuario.get("perfil") != "admin":
+        raise AppError("Atribuicao permitida somente ao administrador.", 403, "ACESSO_NEGADO")
     return solicitacoes.atualizar(solicitacao_id, payload)
 
 
@@ -443,6 +445,16 @@ def atualizar_solicitacao(
 
 
 # ADMINISTRAÇÃO
+
+
+@api_router.get(
+    "/admin/equipe",
+    tags=["Administração"],
+    summary="Listar funcionários ativos para atribuição",
+    description="Acesso exclusivo a administradores. Retorna somente id e nome de funcionários ativos.",
+)
+def admin_equipe(usuario=Depends(exigir_admin)):
+    return admin.equipe()
 
 
 @api_router.get("/admin/produtos", tags=["Administração"])

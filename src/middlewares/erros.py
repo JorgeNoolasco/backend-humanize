@@ -73,7 +73,7 @@ def _local_codigo(exc):
     return "indisponivel"
 
 
-def registrar_erro_postgres(exc):
+def registrar_erro_postgres(exc, request=None):
     """Logs safe PostgreSQL diagnostics without SQL text or bound parameters."""
 
     diag = getattr(exc, "diag", None)
@@ -85,27 +85,34 @@ def registrar_erro_postgres(exc):
         return re.sub(r"[^A-Za-z0-9_$.-]", "?", valor[:128])
 
     primary = getattr(diag, "message_primary", None) if diag is not None else None
+    request_id = getattr(getattr(request, "state", None), "request_id", "indisponivel")
+    route = getattr(request.scope.get("route"), "path", "indisponivel") if request else "indisponivel"
     logging.getLogger(__name__).error(
-        "PostgreSQL exception type=%s sqlstate=%s column=%s table=%s primary=%s location=%s",
+        "PostgreSQL exception type=%s sqlstate=%s column=%s table=%s primary=%s location=%s request_id=%s route=%s",
         type(exc).__name__,
         getattr(exc, "sqlstate", None) or "indisponivel",
         identificador("column_name"),
         identificador("table_name"),
         _sanitizar_texto_diagnostico(primary),
         _local_codigo(exc),
+        request_id,
+        route,
     )
 
 
-def erro_interno(exc):
+def erro_interno(exc, request=None):
     """Returns a generic internal error while recording safe PostgreSQL details."""
 
     if isinstance(exc, StarletteHTTPException):
         return resposta_http(exc)
     if isinstance(exc, PsycopgError):
-        registrar_erro_postgres(exc)
+        registrar_erro_postgres(exc, request)
     else:
+        request_id = getattr(getattr(request, "state", None), "request_id", "indisponivel")
+        route = getattr(request.scope.get("route"), "path", "indisponivel") if request else "indisponivel"
         logging.getLogger(__name__).error(
-            "Unexpected exception type=%s", type(exc).__name__
+            "Unexpected exception type=%s request_id=%s route=%s",
+            type(exc).__name__, request_id, route,
         )
     return JSONResponse(
         status_code=500,
@@ -120,7 +127,7 @@ def registrar_erros(app):
     @app.exception_handler(InterfaceError)
     async def banco_indisponivel(request: Request, exc: Exception):
         """Logs safe diagnostics and returns a retryable database response."""
-        registrar_erro_postgres(exc)
+        registrar_erro_postgres(exc, request)
         return JSONResponse(
             status_code=503,
             content={
@@ -150,7 +157,7 @@ def registrar_erros(app):
     async def postgres_error(request: Request, exc: PsycopgError):
         """Keeps database diagnostics internal and returns ERRO_INTERNO."""
 
-        return erro_interno(exc)
+        return erro_interno(exc, request)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):

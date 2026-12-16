@@ -1,6 +1,8 @@
 """Monta a aplicação FastAPI, os middlewares e os roteadores."""
 
 # O FastAPI recebe requisições e monta a aplicação ASGI.
+import uuid
+
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -22,13 +24,16 @@ app = FastAPI(
 async def security_headers(request: Request, call_next):
     """Aplica limites e cabeçalhos antes de devolver a resposta ao CORS."""
 
+    request_id = uuid.uuid4().hex
+    request.state.request_id = request_id
     try:
         response = await _limitar_corpo(request, call_next)
     except Exception as exc:
-        response = erro_interno(exc)
+        response = erro_interno(exc, request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Request-ID"] = request_id
     return response
 
 
@@ -84,6 +89,7 @@ app.add_middleware(
     allow_origins=settings.origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH"],
+    expose_headers=["X-Request-ID"],
     allow_headers=[
         "Authorization",
         "Content-Type",

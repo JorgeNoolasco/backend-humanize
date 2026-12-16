@@ -38,3 +38,10 @@ Por padrão usa-se o IP diretamente observado, que pode ser um proxy compartilha
 Se os logs mostrarem que `Settings` rejeitou a configuração, confira em **Settings → Environment Variables** as variáveis disponíveis para **Production** ou **Preview**: `JWT_SECRET` com pelo menos 32 caracteres e `DATABASE_URL` com `sslmode=verify-full` ou `verify-ca` uma única vez. `DEBUG` deve ser `false`. A Vercel fornece `VERCEL` e `VERCEL_ENV` quando o acesso às variáveis de sistema está habilitado. Após alterar variáveis, crie um novo deployment: o deployment anterior mantém a configuração antiga.
 
 O erro de inicialização informa os nomes das configurações incorretas sem mostrar seus valores. Não copie senhas, URLs de conexão nem tokens para issues ou logs. `/api/health` não consulta o banco, mas a aplicação exige a configuração segura antes de registrar qualquer rota. Para validar a conexão de fato, use `/api/health/ready` com autenticação. A URL de produção precisa da CA correta acessível à função para que o libpq verifique o certificado; a mera presença de `sslmode=verify-full` não confirma conectividade ou confiança no certificado. Revise o caminho `sslrootcert`, o empacotamento da CA e o certificado efetivamente apresentado pelo host do pooler.
+
+
+## Verificacao do schema e fluxo do chat
+
+Mantenha `CHAT_CONTACT_STAGE=before_ai` para coletar contato antes da IA (padrao no `.env.example`). `CHAT_EARLY_HANDOFF_ENABLED` controla somente a triagem/transferencia antecipada. A sessao inicia em `aviso_privacidade`; o frontend precisa chamar `POST /api/chat/sessoes/{sid}/consentimento` com `X-Session-Token` antes do contato.
+
+Antes de apontar a API para um banco atualizado, siga `docs/MIGRACOES_NEON.md` e execute `database/verificar_schema_neon.sql` manualmente no schema correto. Nao execute migrations no banco de producao sem janela e backup aprovados.
