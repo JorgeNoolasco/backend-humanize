@@ -4,6 +4,7 @@ from psycopg.types.json import Jsonb
 from src.config.db import get_db
 from src.config.env import settings
 from src.services.whatsapp_service import link_cliente, normalizar_telefone
+from src.middlewares.limite_chat import limitar
 from src.services.triagem_service import validar_triagem
 from src.utils.app_error import AppError
 import hashlib
@@ -16,7 +17,7 @@ def _digest(dados):
     ).hexdigest()
 
 
-def criar(d, key=None):
+def criar(d, key=None, origem=None, limite=None):
     """Persiste a solicitação e, quando existente, sua triagem e produtos.
 
     Args:
@@ -49,6 +50,9 @@ def criar(d, key=None):
                         "IDEMPOTENCIA_CONFLITO",
                     )
                 return existing
+        # A chave idempotente e validada sob lock antes de contar nova solicitacao.
+        if origem and limite is not None:
+            limitar("solicitacao:" + origem, limite, conn=conn, escopo="solicitacao")
         # Sem sessão, a solicitação pode ser um pedido direto de atendimento humano.
         triagem = None
         produtos = []

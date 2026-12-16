@@ -49,13 +49,18 @@ def provedor(monkeypatch):
             return httpx.Response(
                 evento, request=httpx.Request("POST", url), headers={"Retry-After": "0"}
             )
-        conteudo = evento if isinstance(evento, str) else json.dumps(evento)
+        if isinstance(evento, tuple):
+            finish_reason, conteudo = evento
+            conteudo = conteudo if isinstance(conteudo, str) else json.dumps(conteudo)
+        else:
+            finish_reason = "stop"
+            conteudo = evento if isinstance(evento, str) else json.dumps(evento)
         return httpx.Response(
             200,
             request=httpx.Request("POST", url),
             json={
                 "choices": [
-                    {"finish_reason": "stop", "message": {"content": conteudo}}
+                    {"finish_reason": finish_reason, "message": {"content": conteudo}}
                 ],
                 "usage": {"total_tokens": 123},
             },
@@ -111,6 +116,9 @@ def test_groq_parametros_e_metricas(provedor, caplog):
     with caplog.at_level("INFO", logger="humanize.ia"):
         ia.consultar_ia([{"role": "user", "content": "MENSAGEM-PRIVADA"}])
     assert chamadas[0]["max_completion_tokens"] == 1000
+    assert chamadas[0]["reasoning_effort"] == "low"
+    assert chamadas[0]["include_reasoning"] is False
+    assert "reasoning_format" not in chamadas[0]
     assert "max_tokens" not in chamadas[0]
     assert chamadas[0]["response_format"] == {"type": "json_object"}
     assert "tokens=123" in caplog.text
@@ -138,7 +146,6 @@ def test_falhas_http_e_tentativas(provedor, status, total):
         "```json\n{}\n```",
         {},
         {"resposta": "ok"},
-        {"resposta": "ok", "triagem": {}},
         resposta(circulacao="veiculos") | {"resposta": " "},
     ],
 )
@@ -150,11 +157,45 @@ def test_json_invalido_repete_sem_expor(provedor, invalida):
     assert len(chamadas) == 2
 
 
+def test_triagem_parcial_usa_padrao_validado(provedor):
+    fila, chamadas = provedor
+    fila.append({"resposta": "Qual medida?", "triagem": {"necessidade": "Drenagem"}})
+    resultado = ia.consultar_ia([])
+    assert resultado["triagem"]["necessidade"] == "Drenagem"
+    assert resultado["triagem"]["produto_slugs"] == []
+    assert resultado["triagem"]["encaminhar_funcionario"] is False
+    assert len(chamadas) == 1
+
+
+def test_groq_finish_length_aumenta_orcamento_no_retry(provedor):
+    fila, chamadas = provedor
+    fila.extend([
+        ("length", json.dumps(resposta())),
+        ("stop", json.dumps(resposta(necessidade="Drenagem"))),
+    ])
+    resultado = ia.consultar_ia([])
+    assert resultado["triagem"]["necessidade"] == "Drenagem"
+    assert [c["max_completion_tokens"] for c in chamadas] == [1000, 2000]
+    assert all(c["reasoning_effort"] == "low" for c in chamadas)
+
+
+def test_groq_content_vazio_retorna_fallback_sem_logar_payload(provedor, caplog):
+    fila, chamadas = provedor
+    fila.extend([("stop", "  "), resposta()])
+    with caplog.at_level("INFO", logger="humanize.ia"):
+        resultado = ia.consultar_ia([{"role": "user", "content": "MENSAGEM-PRIVADA"}])
+    assert resultado["resposta"]
+    assert "motivo=empty_content" in caplog.text
+    assert "MENSAGEM-PRIVADA" not in caplog.text
+    assert len(chamadas) == 2
+
+
 def test_json_invalido_recupera(provedor):
     fila, chamadas = provedor
     fila.extend(["inválido", resposta(necessidade="Drenagem")])
     assert ia.consultar_ia([])["triagem"]["necessidade"] == "Drenagem"
     assert len(chamadas) == 2
+    assert "valid JSON" in chamadas[1]["messages"][-1]["content"]
 
 
 def test_timeout(provedor):
@@ -475,3 +516,223 @@ def test_timeout_por_tentativa_permite_retry(provedor, monkeypatch):
     monkeypatch.setattr(ia, "_post", post)
     assert ia.consultar_ia([])["resposta"]
     assert len(chamadas) == 2
+
+
+
+def test_fluxo_dimensoes_e_quantidade_curta_sem_503(sessao, provedor):
+    fila, chamadas = provedor
+    primeira = resposta(necessidade="Drenagem pluvial")
+    primeira["resposta"] = "Quantas unidades voce precisa?"
+    segunda = resposta(necessidade="Drenagem pluvial")
+    segunda["resposta"] = "Certo. Onde sera instalada?"
+    fila.extend([primeira, segunda])
+
+    result1 = chat.mensagem(
+        "id", "token", Mensagem(mensagem="Preciso de uma caixa pluvial de 30 cm nas tr\u00eas dimens\u00f5es.")
+    )
+    assert result1["triagem"]["medidas_informadas"] == (
+        "largura: 30 cm; altura: 30 cm; profundidade: 30 cm"
+    )
+    assert result1["etapa"] == "conversa"
+
+    result2 = chat.mensagem("id", "token", Mensagem(mensagem="3."))
+    assert result2["triagem"]["quantidade"] == 3
+    assert "Quantidade solicitada: 3 unidades." in result2["triagem"]["resumo"]
+    assert result2["triagem"]["medidas_informadas"] == (
+        "largura: 30 cm; altura: 30 cm; profundidade: 30 cm"
+    )
+    assert result2["etapa"] == "conversa"
+    assert sessao["mensagens_count"] == 2
+    assert len(chamadas) == 2
+    historico_enviado = chamadas[1]["messages"]
+    assert any(
+        item["role"] == "assistant" and "Quantas unidades" in item["content"]
+        for item in historico_enviado
+    )
+    assert any(
+        item["role"] == "user" and item["content"] == "3."
+        for item in historico_enviado
+    )
+
+
+def test_quantidade_curta_exige_pergunta_contextual():
+    from src.services.triagem_service import inferir_fatos_contextuais
+
+    assert inferir_fatos_contextuais("3", [{"role": "assistant", "content": "Qual a quantidade necess\u00e1ria?"}]) == {"quantidade": 3}
+    assert inferir_fatos_contextuais("3", [{"role": "assistant", "content": "Qual a profundidade?"}]) == {}
+
+
+def test_orientacoes_guiadas_omitem_campos_ja_respondidos():
+    mensagens = prompt.montar_prompt(
+        "Preciso de caixa pluvial",
+        triagem={
+            "necessidade": "Drenagem pluvial",
+            "medidas_informadas": "largura: 30 cm; altura: 30 cm; profundidade: 30 cm",
+            "quantidade": 3,
+        },
+        contexto_catalogo={"produtos": []},
+    )
+    contexto = json.loads(next(m["content"].split(": ", 1)[1] for m in mensagens if m["content"].startswith("Contexto")))
+    orientacoes = " ".join(contexto["orientacoes_de_perguntas"]).lower()
+    assert "dimens" not in orientacoes and "medidas" not in orientacoes
+    assert "quantidade" not in orientacoes and "unidades" not in orientacoes
+
+
+
+def test_gpt_oss_recebe_instrucoes_sem_role_system(provedor):
+    fila, chamadas = provedor
+    ia.consultar_ia([
+        {"role": "system", "content": "INSTRUCAO-INTERNA"},
+        {"role": "user", "content": "MENSAGEM"},
+    ])
+    enviadas = chamadas[0]["messages"]
+    assert all(item["role"] != "system" for item in enviadas)
+    assert "INSTRUCAO-INTERNA" in enviadas[0]["content"]
+
+
+def test_schema_invalido_registra_campo_sem_valor_sensivel(provedor, caplog):
+    fila, chamadas = provedor
+    fila.extend([
+        {"resposta": "ok", "triagem": {"campo_pessoal": "SEGREDO-NAO-LOGAR"}},
+        {"resposta": "ok", "triagem": {"campo_pessoal": "SEGREDO-NAO-LOGAR"}},
+    ])
+    with caplog.at_level("INFO", logger="humanize.ia"):
+        with pytest.raises(AppError):
+            ia.consultar_ia([])
+    assert "motivo=schema_invalid" in caplog.text
+    assert "triagem.<extra>:extra_forbidden" in caplog.text
+    assert "SEGREDO-NAO-LOGAR" not in caplog.text
+    assert "Campo rejeitado: triagem.<extra>:extra_forbidden" in chamadas[1]["messages"][-1]["content"]
+
+
+def test_conversa_com_dimensoes_em_turnos_separados_e_handoff(sessao, provedor):
+    fila, chamadas = provedor
+    turnos = [
+        ("Preciso de uma caixa pluvial.", "Qual a profundidade?"),
+        ("Quero 30 cm de profundidade.", "Quais largura e altura?"),
+        ("40 cm de largura e altura.", "Quantas unidades?"),
+        ("3 unidades.", "Certo. Vou organizar as informacoes."),
+    ]
+    for _, resposta_ia in turnos:
+        r = resposta(necessidade="Drenagem pluvial")
+        r["resposta"] = resposta_ia
+        fila.append(r)
+
+    for texto_cliente, _ in turnos:
+        chat.mensagem("id", "token", Mensagem(mensagem=texto_cliente))
+
+    assert sessao["triagem"]["medidas_informadas"] == (
+        "largura: 40 cm; altura: 40 cm; profundidade: 30 cm"
+    )
+    assert sessao["triagem"]["quantidade"] == 3
+    assert sessao["mensagens_count"] == 4
+
+    encaminhada = chat.mensagem(
+        "id", "token", Mensagem(mensagem="Quero falar com um atendente")
+    )
+    assert encaminhada["etapa"] == "contato"
+    assert encaminhada["triagem"]["medidas_informadas"] == (
+        "largura: 40 cm; altura: 40 cm; profundidade: 30 cm"
+    )
+    assert encaminhada["triagem"]["quantidade"] == 3
+    assert len(chamadas) == 4  # O encaminhamento nao chama a Groq.
+
+
+def test_erro_de_programacao_no_guard_nao_vira_indisponibilidade(provedor):
+    fila, _ = provedor
+    fila.append(resposta())
+
+    def bug(_):
+        raise TypeError("erro interno de programacao")
+
+    with pytest.raises(TypeError, match="erro interno"):
+        ia.consultar_ia([], validar=bug)
+
+
+def test_produto_anterior_sobrevive_somente_se_ainda_estiver_no_rag():
+    from src.services.triagem_service import acumular_triagem
+
+    anterior = ia.Triagem(
+        necessidade="Drenagem",
+        produto_slug="dreno-a", produto_slugs=["dreno-a"], produto_interesse="Dreno A"
+    ).model_dump()
+    atual = ia.Triagem(necessidade="Drenagem").model_dump()
+    contexto = {"produtos": [{"slug": "dreno-a"}]}
+    preservada = acumular_triagem(anterior, atual, contexto)
+    removida = acumular_triagem(anterior, atual, {"produtos": []})
+    assert preservada["produto_slugs"] == ["dreno-a"]
+    assert removida["produto_slugs"] == []
+    mudou = ia.Triagem(necessidade="Esgoto").model_dump()
+    sem_relacao = acumular_triagem(anterior, mudou, contexto)
+    assert sem_relacao["produto_slugs"] == []
+
+
+@pytest.mark.parametrize(
+    "resposta_texto,codigo",
+    [
+        ("R$ 120", "preco_nao_autorizado"),
+        ("Temos em estoque", "promessa_nao_autorizada"),
+        ("ana@example.org", "saida_com_dado_pessoal"),
+    ],
+)
+def test_guard_rejeicao_tem_codigo_estavel(catalogo, resposta_texto, codigo):
+    with pytest.raises(ValueError) as exc:
+        validar_resposta(resposta() | {"resposta": resposta_texto}, catalogo)
+    assert exc.value.codigo == codigo
+
+
+def test_guard_rejeitado_envia_correcao_na_tentativa_seguinte(provedor, catalogo):
+    fila, chamadas = provedor
+    fila.extend([
+        resposta() | {"resposta": "Temos em estoque"},
+        resposta(necessidade="Drenagem"),
+    ])
+    resultado = ia.consultar_ia(
+        [], validar=lambda raw: validar_resposta(raw, catalogo)
+    )
+    assert resultado["triagem"]["necessidade"] == "Drenagem"
+    assert "Remova garantias de estoque" in chamadas[1]["messages"][-1]["content"]
+
+
+def test_triagem_antiga_recebe_quantidade_nula():
+    antiga = {"necessidade": "Drenagem", "medidas_informadas": "40 x 40"}
+    validada = ia.Triagem.model_validate(antiga)
+    assert validada.quantidade is None
+    assert validada.necessidade == "Drenagem"
+
+
+@pytest.mark.parametrize(
+    "texto,historico,esperado",
+    [
+        ("40 cm", [{"role": "assistant", "content": "Qual a profundidade?"}], "profundidade: 40 cm"),
+        ("40 cm de largura e altura", [], "largura: 40 cm; altura: 40 cm"),
+    ],
+)
+def test_medidas_curta_contextual(texto, historico, esperado):
+    from src.services.triagem_service import inferir_fatos_contextuais
+
+    assert inferir_fatos_contextuais(texto, historico)["medidas_informadas"] == esperado
+
+
+@pytest.mark.parametrize(
+    "campos,codigo",
+    [
+        ({"produto_slugs": ["inventado"]}, "produto_fora_do_catalogo"),
+        ({"produto_interesse": "Produto imaginario"}, "nome_produto_nao_confirmado"),
+        ({"aplicacao": "aplicacao-inventada"}, "aplicacao_fora_do_catalogo"),
+    ],
+)
+def test_guard_referencia_catalogo_retorna_codigo(catalogo, campos, codigo):
+    with pytest.raises(ValueError) as exc:
+        validar_resposta(resposta(**campos), catalogo)
+    assert exc.value.codigo == codigo
+
+
+def test_falha_json_repetida_preserva_sessao(sessao, provedor):
+    before = copy.deepcopy(sessao)
+    fila, _ = provedor
+    fila.extend(["not-json", "still-not-json"])
+    with pytest.raises(AppError) as exc:
+        chat.mensagem("id", "token", Mensagem(mensagem="Quero caixa pluvial"))
+    assert exc.value.codigo == "IA_INDISPONIVEL"
+    assert sessao == before

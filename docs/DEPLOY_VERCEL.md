@@ -45,3 +45,22 @@ O erro de inicialização informa os nomes das configurações incorretas sem mo
 Mantenha `CHAT_CONTACT_STAGE=before_ai` para coletar contato antes da IA (padrao no `.env.example`). `CHAT_EARLY_HANDOFF_ENABLED` controla somente a triagem/transferencia antecipada. A sessao inicia em `aviso_privacidade`; o frontend precisa chamar `POST /api/chat/sessoes/{sid}/consentimento` com `X-Session-Token` antes do contato.
 
 Antes de apontar a API para um banco atualizado, siga `docs/MIGRACOES_NEON.md` e execute `database/verificar_schema_neon.sql` manualmente no schema correto. Nao execute migrations no banco de producao sem janela e backup aprovados.
+
+
+## Rate limit de solicitacoes publicas
+
+Configure os limites por ambiente com `SOLICITACAO_RATE_LIMIT_DEVELOPMENT_PER_HOUR`,
+`SOLICITACAO_RATE_LIMIT_PREVIEW_PER_HOUR` e
+`SOLICITACAO_RATE_LIMIT_PRODUCTION_PER_HOUR`. Padroes: 100, 20 e 20 por IP/hora.
+A variavel legada `SOLICITACAO_RATE_LIMIT_PER_HOUR` continua aceita como fallback;
+remova-a ao migrar para os valores por ambiente. Reenvios idempotentes nao contam
+como novas solicitacoes; chaves invalidas sao rejeitadas antes do contador.
+
+Na Vercel, `X-Vercel-Forwarded-For` e preferido (com fallback para `X-Forwarded-For`); ambos sao cabecalhos da plataforma com o IP publico
+do cliente quando o trafego chega diretamente a ela. O backend so o usa com
+`TRUST_VERCEL_FORWARDED_IP=true` e `VERCEL=1`; configure isso somente se nao houver
+proxy intermediario nao confiavel. Valores com multiplos IPs ou invalidos sao
+ignorados em favor do peer ASGI. Se existir proxy sobre a Vercel, o limite pode
+agrupar clientes pelo IP observado pela Vercel; um proxy confiavel configurado
+na plataforma e necessario para recuperar outro IP de origem. Ao exceder o limite,
+a API preserva o envelope `erro` e envia `Retry-After` com segundos ate a hora seguinte.

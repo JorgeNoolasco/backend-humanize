@@ -194,3 +194,11 @@ O modelo é configurável conforme a [lista de modelos](https://console.groq.com
 [referência de Chat Completions](https://console.groq.com/docs/api-reference).
 `json_object` exige instruções explícitas e validação posterior, conforme
 [saídas estruturadas da Groq](https://console.groq.com/docs/structured-outputs).
+
+
+## Campo de quantidade
+
+A triagem JSONB aceita o campo opcional inteiro quantidade (1 a 100000).
+Sess?es e relat?rios antigos sem esse campo continuam v?lidos; o validador usa
+null como padr?o. Como sessoes_chat.triagem e relatorios.dados_triagem s?o JSONB,
+n?o ? necess?ria migration SQL. A API exp?e o campo aditivamente.

@@ -83,7 +83,7 @@ class Settings(BaseSettings):
     ai_timeout_seconds: float = 20
     ai_max_retries: int = 1
     ai_max_tokens: int = 1000
-    ai_temperature: float = 0.2
+    ai_temperature: float = 0.5
     ai_response_format: str = "json_object"
     # Os limites e prazos de sessão são configuráveis dentro das regras de validação.
     chat_max_messages: int = 8
@@ -93,7 +93,11 @@ class Settings(BaseSettings):
     chat_rate_limit_per_hour: int = 30
     login_rate_limit_per_hour: int = 30
     trust_vercel_forwarded_ip: bool = False
-    solicitacao_rate_limit_per_hour: int = 5
+    # O campo geral permanece como compatibilidade temporaria com implantacoes antigas.
+    solicitacao_rate_limit_per_hour: int | None = None
+    solicitacao_rate_limit_development_per_hour: int = 100
+    solicitacao_rate_limit_preview_per_hour: int = 20
+    solicitacao_rate_limit_production_per_hour: int = 20
     chat_contact_stage: str = "before_ai"
     # A integração de IA exige o filtro de privacidade.
     privacy_filter_enabled: bool = True
@@ -111,6 +115,21 @@ class Settings(BaseSettings):
     @classmethod
     def preparar_url_banco(cls, url):
         return adaptar_url_neon(url)
+
+    @property
+    def limite_solicitacoes_por_hora(self):
+        """Resolve o limite pelo ambiente e honra configuracoes explicitamente definidas."""
+        ambiente = (self.vercel_env or self.app_env).lower()
+        campo = {
+            "development": "solicitacao_rate_limit_development_per_hour",
+            "preview": "solicitacao_rate_limit_preview_per_hour",
+            "production": "solicitacao_rate_limit_production_per_hour",
+        }[ambiente]
+        if campo in self.model_fields_set:
+            return getattr(self, campo)
+        if "solicitacao_rate_limit_per_hour" in self.model_fields_set:
+            return self.solicitacao_rate_limit_per_hour
+        return getattr(self, campo)
 
     @property
     def origins(self):
@@ -155,6 +174,16 @@ class Settings(BaseSettings):
             raise ConfiguracaoInvalida("CHAT_CONTACT_STAGE inválido")
         if not self.privacy_notice_version.strip() or len(self.privacy_notice_version) > 32:
             raise ConfiguracaoInvalida("PRIVACY_NOTICE_VERSION inválida")
+        limites_solicitacao = (
+            self.solicitacao_rate_limit_development_per_hour,
+            self.solicitacao_rate_limit_preview_per_hour,
+            self.solicitacao_rate_limit_production_per_hour,
+        )
+        if any(limite <= 0 for limite in limites_solicitacao) or (
+            self.solicitacao_rate_limit_per_hour is not None
+            and self.solicitacao_rate_limit_per_hour <= 0
+        ):
+            raise ConfiguracaoInvalida("Limite de solicitacoes invalido")
         if (
             not 1 <= self.chat_max_messages <= 8
             or self.chat_session_ttl_minutes <= 0

@@ -4,7 +4,7 @@ from src.repositories import solicitacoes_repository as repo
 from src.utils.app_error import AppError
 
 
-def criar(payload, chave):
+def criar(payload, chave, origem=None, limite=None):
     """Encaminha os dados validados e a chave de idempotência para gravação.
 
     Args:
@@ -12,7 +12,7 @@ def criar(payload, chave):
         chave: Chave que identifica a operação ou a janela de limite.
     """
 
-    return repo.criar(payload.model_dump(), chave)
+    return repo.criar(payload.model_dump(), chave, origem, limite)
 
 
 def listar():

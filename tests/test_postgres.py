@@ -984,3 +984,72 @@ def test_migration_006_idempotente_preserva_dados_existentes(banco):
         "SELECT to_regclass('chat_operacoes') IS NOT NULL AS existe"
     ).fetchone()["existe"]
     assert existe
+
+
+def test_migration_007_repara_criacao_e_detalhe_de_produto(banco, monkeypatch):
+    """Repairs a missing relation, backfills history, and enables request details."""
+    from hashlib import sha256
+    from psycopg.conninfo import make_conninfo
+    from uuid import uuid4
+    from src.config.env import settings
+    from src.repositories import solicitacoes_repository as solicitacoes
+    from src.services.ia_service import Triagem
+
+    produto_id = banco.execute(
+        "INSERT INTO produtos(slug,nome,ativo) VALUES ('reparo-link','Produto de teste',true) RETURNING id"
+    ).fetchone()["id"]
+    legado_id = banco.execute(
+        "INSERT INTO solicitacoes(nome_cliente,telefone,mensagem_inicial,consentimento_dados) VALUES ('Cliente teste','11999990000','Teste',true) RETURNING id"
+    ).fetchone()["id"]
+    banco.execute(
+        "INSERT INTO relatorios(solicitacao_id,resumo,dados_triagem) VALUES (%s,%s,%s)",
+        (legado_id, "Resumo legado", Jsonb({"produto_slugs": ["reparo-link"]})),
+    )
+
+    banco.execute("DROP TABLE solicitacao_produtos")
+    migration = Path(
+        "database/migrations/007_reparar_solicitacao_produtos.sql"
+    ).read_text(encoding="utf-8")
+    banco.execute(migration)
+    banco.execute(migration)
+    legado = banco.execute(
+        "SELECT produto_id,ordem FROM solicitacao_produtos WHERE solicitacao_id=%s",
+        (legado_id,),
+    ).fetchone()
+    assert legado == {"produto_id": produto_id, "ordem": 0}
+
+    schema = banco.execute("SELECT current_schema() AS nome").fetchone()["nome"]
+    url = make_conninfo(
+        os.environ["TEST_DATABASE_URL"], options="-c search_path=" + schema
+    )
+    monkeypatch.setattr(settings, "database_url", url)
+    sid, token = str(uuid4()), "isolated-session-token-for-test"
+    triagem = Triagem(
+        resumo="Solicitacao de teste",
+        necessidade="Drenagem",
+        produto_slug="reparo-link",
+        produto_slugs=["reparo-link"],
+    ).model_dump()
+    banco.execute(
+        """INSERT INTO sessoes_chat
+        (id,token_hash,etapa,triagem,dados_contato,consentimento_em,aviso_versao,expira_em)
+        VALUES (%s,%s,'contato',%s,%s,now(),'teste',now()+interval '1 hour')""",
+        (
+            sid,
+            sha256(token.encode()).hexdigest(),
+            Jsonb(triagem),
+            Jsonb({"nome_cliente": "Cliente teste", "telefone": "11999990000"}),
+        ),
+    )
+    criada = solicitacoes.criar(
+        {"sessao_id": sid, "sessao_token": token, "consentimento_dados": True},
+        key="request-link-regression-0001",
+    )
+    detalhe = solicitacoes.obter(criada["id"])
+    assert [item["slug"] for item in detalhe["relatorio"]["produtos_interesse"]] == [
+        "reparo-link"
+    ]
+    assert banco.execute(
+        "SELECT count(*) AS n FROM solicitacao_produtos WHERE solicitacao_id=%s",
+        (criada["id"],),
+    ).fetchone()["n"] == 1

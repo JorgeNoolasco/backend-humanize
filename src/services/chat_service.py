@@ -1,12 +1,17 @@
 """Orquestra o atendimento e a transição das sessões de chat."""
 
+import re
 import secrets
 from src.config.env import settings
 from src.repositories import chat_repository as repo
 from src.services.privacy_service import filtrar, filtrar_estrutura
 from src.services.ia_service import consultar_ia, Triagem
 from src.services.prompt_service import montar_prompt
-from src.services.triagem_service import validar_triagem, acumular_triagem
+from src.services.triagem_service import (
+    validar_triagem,
+    acumular_triagem,
+    inferir_fatos_contextuais,
+)
 from src.services.retrieval_service import recuperar_contexto
 from src.services.response_guard_service import (
     validar_resposta,
@@ -14,6 +19,22 @@ from src.services.response_guard_service import (
     sem_mais_informacoes,
 )
 from src.utils.app_error import AppError
+
+
+def _registrar_quantidade(resumo, quantidade):
+    """Guarda a quantidade no campo de resumo existente, sem mudar o contrato."""
+    resumo = resumo or ""
+    resumo = re.sub(
+        r"(?:^|\s*\|\s*)Quantidade solicitada: \d+ unidades?\.?",
+        "",
+        resumo,
+        flags=re.IGNORECASE,
+    ).strip(" |;")
+    registro = f"Quantidade solicitada: {quantidade} unidades."
+    separador = " | " if resumo else ""
+    limite_resumo = max(0, 2000 - len(separador) - len(registro))
+    resumo = resumo[:limite_resumo].rstrip()
+    return f"{resumo}{separador}{registro}"
 
 
 def estado(etapa, count=0, **kwargs):
@@ -163,8 +184,16 @@ def mensagem(sid, token, payload, chave=None):
         ]
         # A chamada ao provedor ocorre depois que a conexão da reserva foi encerrada.
         memoria = filtrar_estrutura(s.get("triagem") or {}, s["dados_contato"])
+        fatos_contextuais = inferir_fatos_contextuais(texto, historico, memoria)
+        fatos_triagem = fatos_contextuais
+        memoria = acumular_triagem(memoria, fatos_triagem)
+        if fatos_contextuais.get("quantidade"):
+            memoria["resumo"] = _registrar_quantidade(
+                memoria.get("resumo"), fatos_contextuais["quantidade"]
+            )
         # Recupera o catálogo antes da chamada externa e valida a resposta contra ele.
         contexto_catalogo = recuperar_contexto(texto, historico, memoria, s["dados_contato"])
+        memoria = acumular_triagem(memoria, Triagem().model_dump(), contexto_catalogo)
         prompt = montar_prompt(
             texto, historico, s["dados_contato"], memoria, contexto_catalogo,
             max(0, settings.chat_max_messages - s["mensagens_count"] - 1),
@@ -182,7 +211,14 @@ def mensagem(sid, token, payload, chave=None):
                 sessao: Dados persistidos da sessão em processamento.
             """
 
-            acumulada = acumular_triagem(sessao.get("triagem"), resultado["triagem"])
+            acumulada = acumular_triagem(sessao.get("triagem"), resultado["triagem"], contexto_catalogo)
+            # Fatos explicitos do cliente prevalecem sobre omissao ou erro do modelo.
+            acumulada.update(fatos_triagem)
+            if fatos_contextuais.get("quantidade"):
+                acumulada["resumo"] = _registrar_quantidade(
+                    acumulada.get("resumo") or (sessao.get("triagem") or {}).get("resumo"),
+                    fatos_contextuais["quantidade"],
+                )
             triagem, _ = validar_triagem(conn, acumulada, sessao["dados_contato"])
             # Uma ocultação/desativação durante o HTTP invalida a resposta inteira.
             if set(triagem["produto_slugs"]) != set(

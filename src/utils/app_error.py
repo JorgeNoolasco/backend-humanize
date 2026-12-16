@@ -8,7 +8,7 @@ class AppError(Exception):
     # Guarda a mensagem e os metadados para construir a resposta ao cliente.
     """Transporta mensagem segura, status HTTP e código de um erro esperado."""
 
-    def __init__(self, mensagem, status=400, codigo="ERRO_APLICACAO"):
+    def __init__(self, mensagem, status=400, codigo="ERRO_APLICACAO", headers=None):
         """Guarda a mensagem e os metadados HTTP do erro esperado.
 
         Args:
@@ -20,4 +20,5 @@ class AppError(Exception):
         self.mensagem = mensagem
         self.status = status
         self.codigo = codigo
+        self.headers = headers or {}
         super().__init__(mensagem)

@@ -59,10 +59,36 @@ def montar_prompt(
     )
     contexto = filtrar_estrutura(contexto, dados_conhecidos)
     texto_contexto = mensagem + " " + (memoria.get("necessidade") or "")
+    respondidas = {
+        "dimensoes": bool(memoria.get("medidas_informadas")),
+        "quantidade": memoria.get("quantidade") is not None or bool(
+            memoria.get("resumo")
+            and "quantidade solicitada" in normalizar(memoria.get("resumo"))
+        ),
+        "finalidade": bool(memoria.get("necessidade") or memoria.get("aplicacao")),
+        "local": bool(memoria.get("local")),
+        "circulacao": bool(memoria.get("circulacao")),
+        "produto": bool(memoria.get("produto_slug") or memoria.get("produto_slugs")),
+    }
+    gatilhos_respondidos = {
+        "dimensoes": ("dimens", "medida"),
+        "quantidade": ("quantidade", "unidades", "pecas"),
+        "finalidade": ("finalidade", "aplicacao"),
+        "local": ("instalacao", "local", "ambiente"),
+        "circulacao": ("circulacao", "veiculos", "pedestres"),
+        "produto": ("modelo de interesse", "produto"),
+    }
     perguntas = []
     for grupo in ler_instrucoes("perguntas_guiadas.json"):
         if any(normalizar(t) in normalizar(texto_contexto) for t in grupo["termos"]):
-            perguntas.extend(grupo["perguntas"])
+            for pergunta in grupo["perguntas"]:
+                pergunta_normalizada = normalizar(pergunta)
+                categorias = [
+                    categoria for categoria, gatilhos in gatilhos_respondidos.items()
+                    if any(normalizar(gatilho) in pergunta_normalizada for gatilho in gatilhos)
+                ]
+                if not any(respondidas[categoria] for categoria in categorias):
+                    perguntas.append(pergunta)
     instrucoes = (
         ler_instrucoes("system_prompt.md")
         + "\n"

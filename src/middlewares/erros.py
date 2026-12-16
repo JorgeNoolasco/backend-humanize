@@ -144,6 +144,7 @@ def registrar_erros(app):
 
         return JSONResponse(
             status_code=exc.status,
+            headers=exc.headers,
             content={"erro": {"codigo": exc.codigo, "mensagem": exc.mensagem}},
         )
 

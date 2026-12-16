@@ -362,17 +362,19 @@ def criar_solicitacao(
         AppError: se a chave de idempotência for inválida ou a operação falhar.
     """
 
-    # O formulário público também é protegido antes de criar a solicitação.
-    limitar(
-        "solicitacao:" + ip_request(request), settings.solicitacao_rate_limit_per_hour
-    )
+    # Rejeita chaves invalidas antes de consultar ou consumir o limite.
     if (
         idempotency_key is None
         or len(idempotency_key) < 16
         or not idempotency_key.isascii()
     ):
-        raise AppError("Chave de idempotência inválida.", 422, "IDEMPOTENCIA_INVALIDA")
-    return solicitacoes.criar(payload, idempotency_key)
+        raise AppError("Chave de idempotencia invalida.", 422, "IDEMPOTENCIA_INVALIDA")
+    return solicitacoes.criar(
+        payload,
+        idempotency_key,
+        ip_request(request),
+        settings.limite_solicitacoes_por_hora,
+    )
 
 
 @api_router.get("/solicitacoes", tags=["Solicitações"])

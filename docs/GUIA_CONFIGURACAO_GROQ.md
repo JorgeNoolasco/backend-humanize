@@ -25,7 +25,7 @@ AI_API_BASE_URL=https://api.groq.com/openai/v1
 AI_API_URL=https://api.groq.com/openai/v1/chat/completions
 AI_API_KEY=
 AI_MODEL=openai/gpt-oss-20b
-AI_TEMPERATURE=0.2
+AI_TEMPERATURE=0.5
 AI_MAX_TOKENS=1000
 AI_TIMEOUT_SECONDS=20
 AI_MAX_RETRIES=1
@@ -145,3 +145,27 @@ Ainda é necessário configurar a chave real, validar a nomenclatura e aplicaç�
 do catálogo comercial e avaliar respostas reais em ambiente de homologação.
 O filtro é heurístico e requer revisão de riscos de privacidade, retenção do
 provedor e validação humana das decisões técnicas. Consulte `INTELIGENCIA_ARTIFICIAL.md`.
+
+
+## Diagnostico de chamadas HTTP 200 sem resposta aceita
+
+HTTP 200 confirma somente o transporte; a aplicacao ainda valida `finish_reason`,
+conteudo nao vazio, JSON, tipos/limites Pydantic, privacidade e referencias do RAG.
+O log `chamada_ia` registra agora uma categoria fixa em `motivo`, sem corpo, prompt,
+chave ou mensagem do provedor. GPT-OSS usa `reasoning_effort=low` para deixar mais
+do limite de completion disponivel para JSON visivel. Se `finish_reason=length`,
+a unica repeticao aumenta `max_completion_tokens` ate o limite de 8192. Respostas
+parciais ainda passam pela validacao rigorosa e continuam sendo rejeitadas se nao
+forem seguras ou completas. Uma triagem com campos opcionais omitidos recebe os
+padroes tipados do modelo Pydantic; campos desconhecidos ou mal tipados seguem
+rejeitados.
+
+`POST /api/chat/sessoes/{id}/encaminhar` e pedidos explicitos de atendimento
+humano funcionam sem a chamada Groq. Em caso de `503 IA_INDISPONIVEL`, apresente a
+opcao de encaminhamento.
+
+
+Para GPT-OSS, o backend usa reasoning_effort=low e, no modo JSON, include_reasoning=false.
+As instrucoes do backend seguem em mensagem user. O historico do cliente e enviado
+separadamente e limitado as seis mensagens mais recentes. Nao ha variaveis novas
+necessarias na Vercel.
